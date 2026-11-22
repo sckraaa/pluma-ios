@@ -1852,6 +1852,31 @@ DAMAGE = (
      "                            particleSystem.particleColor = UIColor(rgb: 0xaa69eb)\n"),
     (patch.PREMIUM_PRIVACY_ICON, 'UIImage(bundleImageName: "Premium/PremiumIconBackground")',
      'UIImage(bundleImageName: "Premium/PremiumIconBackground2")'),
+    # "@all" (task 119).
+    (patch.BANNED_RIGHTS_FLAGS, "rawValue: 1 << 28)\n}\n",
+     "rawValue: 1 << 28)\n    public static let banOther = TelegramChatBannedRightsFlags(rawValue: 1 << 30)\n}\n"),
+    (patch.BANNED_RIGHTS_API, "untilDate: self.untilDate))\n", "untilDate: max(0, self.untilDate)))\n"),
+    (patch.CHANNEL_BLACKLIST, "apiRights = .chatBannedRights(.init(flags: 0, untilDate: 0))",
+     "apiRights = .chatBannedRights(.init(flags: 0, untilDate: Int32.max))"),
+    (patch.PENDING_MESSAGES, 'error.hasPrefix("CHAT_SEND_") && error.hasSuffix("_FORBIDDEN")',
+     'error.hasPrefix("CHAT_SEND_") && error.hasSuffix("FORBIDDEN")'),
+    (patch.REQUEST_EDIT, "    case invalidGrouping\n}\n", "    case invalidGrouping\n    case other\n}\n"),
+    (patch.CHAT_LOAD_DISPLAY_NODE, "text = strongSelf.restrictedSendingContentsText()\n",
+     "text = strongSelf.restrictedSendingContentsText(isMedia: true)\n"),
+    (patch.CHAT_CONTROLLER, "sourceMessageId: MessageId? = nil, progress: Promise<Bool>? = nil) {\n",
+     "sourceMessageId: MessageId? = nil, progress: Promise<Bool>? = nil, source: Int = 0) {\n"),
+    (patch.ADMIN_LOG, "    private func openPeerMention(_ name: String) {\n",
+     "    private func openPeerMention(_ name: String, navigation: Int = 0) {\n"),
+    (patch.INPUT_QUERIES, "query: query, scope: .mention)\n", "query: query, scope: .mention, limit: 50)\n"),
+    (patch.MENTION_PANEL, "                            if let range = mentionQueryRange {\n",
+     "                            if let range = mentionQueryRange, range.length >= 0 {\n"),
+    (patch.MENTION_ITEM, "string.append(NSAttributedString(string: title, font: primaryFont, ",
+     "string.append(NSAttributedString(string: title, font: secondaryFont, "),
+    (patch.GROUP_PERMISSIONS, "    } else if right.contains(.banEditRank) {\n        if defaultPermissions {\n",
+     "    } else if right.contains(.banEditRank) {\n        if defaultPermissions && true {\n"),
+    (patch.MEMBERS_SEARCH, "&& sendMediaRights.contains(rights) {\n", "&& sendMediaRights.contains(rights) == true {\n"),
+    (patch.ADMIN_LOG_ITEMS, "(.banPinMessages, self.presentationData.strings.Channel_AdminLog_PinMessages),\n",
+     "(.banPinMessages, self.presentationData.strings.Channel_AdminLog_PinMessagesOwn),\n"),
 )
 
 
@@ -2498,8 +2523,9 @@ class UpstreamTest(unittest.TestCase):
         before = {rel: tree.read(rel) for rel in rels}
         self.tearDown()
         tree, _ = self.run_patch()
-        # The strings of task 118 come after those of the group calls.
-        later = patch.UPSTREAM_TEXT_STRINGS_HEAD + "".join(entry + "\n" for entry in patch.upstream_text_entries())
+        # The strings of tasks 118 and 119 come after those of the group calls.
+        later = (patch.UPSTREAM_TEXT_STRINGS_HEAD + "".join(entry + "\n" for entry in patch.upstream_text_entries())
+                 + patch.MENTION_ALL_STRINGS_HEAD + "".join(entry + "\n" for entry in patch.mention_all_entries()))
         self.assertTrue(before[patch.STRINGS].endswith(later))
         expected = {patch.STRINGS: before[patch.STRINGS][:-len(later)] + patch.GROUP_CALL_STRINGS_HEAD
                     + "".join(entry + "\n" for entry in patch.group_call_entries()) + later}
@@ -2916,6 +2942,45 @@ class UpstreamTest(unittest.TestCase):
              "particleSystem.particleColor = UIColor(rgb: 0xaa69ea)\n"),
             (patch.PREMIUM_PRIVACY_ICON, "        // pluma: Premium's gradient in the palette, not Telegram's picture of it.\n",
              '        let _ = UIImage(bundleImageName: "Premium/PremiumIconBackground")\n'),
+        ):
+            with self.subTest(rel=rel, new=new[:60]):
+                self.tearDown()
+                tree, c = self.run_patch()
+                text = tree.read(rel)
+                self.assertEqual(text.count(old), 1)
+                tree.write(rel, text.replace(old, new))
+                with self.assertRaises(patch.PatchError) as e:
+                    patch.verify(tree, c)
+                self.assertIn(pathlib.PurePath(rel).name, str(e.exception))
+
+    def test_mention_all(self):
+        # On the pinned upstream: the flags, the marker on every rights the
+        # app sends, the row first, the right after Pin Messages, the error.
+        tree, _ = self.run_patch()
+        flags = tree.read(patch.BANNED_RIGHTS_FLAGS)
+        self.assertIn("    public static let banManageLinkedPeers = TelegramChatBannedRightsFlags(rawValue: 1 << 28)\n"
+                      "    // pluma:", flags)
+        self.assertEqual(flags.count("1 << 29)"), 0)
+        api = tree.read(patch.BANNED_RIGHTS_API)
+        self.assertEqual(api.count(".chatBannedRights(.init("), 1)
+        self.assertIn("effectiveFlags.insert(.mentionAllKnown)\n        return .chatBannedRights(", api)
+        permissions = tree.read(patch.GROUP_PERMISSIONS)
+        for head in ("        result = [\n            (.banSendText, .banMembers),\n            (.banSendMedia, .banMembers),\n"
+                     "            (.banAddMembers, .banMembers),\n            (.banPinMessages, .pinMessages),\n"
+                     "            // pluma:",):
+            self.assertEqual(permissions.count(head), 2)
+        self.assertIn("(.banMentionAll, .banMembers),\n            (.banEditRank, .editRank),\n", permissions)
+        load = tree.read(patch.CHAT_LOAD_DISPLAY_NODE)
+        self.assertIn("text = strongSelf.presentationData.strings.Pluma_MentionAll_Forbidden\n", load)
+        queries = tree.read(patch.INPUT_QUERIES)
+        self.assertEqual(queries.count("plumaMentionAllRow("), 2)
+
+    def test_mention_all_check(self):
+        for rel, old, new in (
+            (patch.BANNED_RIGHTS_API, "        effectiveFlags.insert(.mentionAllKnown)\n", ""),
+            (patch.CHANNEL_BLACKLIST, "flags: TelegramChatBannedRightsFlags.mentionAllKnown.rawValue,", "flags: 0,"),
+            (patch.MENTION_PANEL, 'with: "all ")', 'with: "all")'),
+            (patch.STRINGS, '"Pluma.MentionAll.Forbidden" = "Only admins', '"Pluma.MentionAll.Forbidden" = "Admins'),
         ):
             with self.subTest(rel=rel, new=new[:60]):
                 self.tearDown()
@@ -4580,6 +4645,129 @@ class EdgesTest(unittest.TestCase):
         with self.subTest("a failure of the edges dropped"):
             self.damaged(patch.EDGE_TRANSPORT_M, "        if (error && reportFailure) { // pluma: see above\n",
                          "        if (error && reportFailure && !connection.scheme.address.websocket) { // pluma: see above\n")
+
+
+class MentionAllTest(unittest.TestCase):
+    # Lines the guards count besides the edited texts.
+    EXTRA = {
+        patch.CHANNEL_BLACKLIST: ("                    apiRights = rights.apiBannedRights\n"
+                                  "        return account.network.request(Api.functions.messages.editChatDefaultBannedRights("
+                                  "peer: inputPeer, bannedRights: rights.apiBannedRights))\n"),
+        patch.GROUP_PERMISSIONS: ("                            for (rights, _) in internal_allPossibleGroupPermissionList {\n"
+                                  "    (.banPinMessages, .pinMessages),\n"),
+    }
+
+    def upstream(self):
+        """{file: text}: the texts the edits replace, as many times as they
+        expect them, and the lines the guards count."""
+        files = {patch.STRINGS: '"Common.OK" = "OK";\n'}
+        for rel, old, _, count in patch.MENTION_ALL_EDITS:
+            files[rel] = files.get(rel, "") + ("// upstream\n" + old + "\n") * count
+        for rel, text in self.EXTRA.items():
+            files[rel] += text
+        return files
+
+    def tree(self, root, files=None):
+        (root / "Telegram").mkdir(exist_ok=True)
+        (root / "Telegram/BUILD").write_text("")
+        (root / "versions.json").write_text("{}")
+        tree = patch.Tree(root)
+        for rel, text in (files or self.upstream()).items():
+            tree.write(rel, text)
+        return tree
+
+    def test_upstream_paths_cover_the_edits(self):
+        for rel, _, _, _ in patch.MENTION_ALL_EDITS:
+            self.assertIn(rel, patch.UPSTREAM_PATHS)
+
+    def test_applies(self):
+        with tempfile.TemporaryDirectory() as d:
+            tree = self.tree(pathlib.Path(d))
+            with self.assertRaises(patch.PatchError):
+                patch.verify_mention_all(tree)
+            patch.patch_mention_all(tree)
+            patch.verify_mention_all(tree)
+            strings = tree.read(patch.STRINGS)
+            self.assertTrue(strings.startswith('"Common.OK" = "OK";\n'))
+            self.assertIn('"Pluma.MentionAll.Title" = "Mention everyone";\n', strings)
+            self.assertIn('"Pluma.MentionAll.Right" = "Mention Everyone (@all)";\n', strings)
+            self.assertIn('"Pluma.MentionAll.Forbidden" = "Only admins can mention everyone in this group.";\n', strings)
+            flags = tree.read(patch.BANNED_RIGHTS_FLAGS)
+            self.assertIn("banMentionAll = TelegramChatBannedRightsFlags(rawValue: Int32(bitPattern: 1 << 31))\n", flags)
+            self.assertIn("mentionAllKnown = TelegramChatBannedRightsFlags(rawValue: 1 << 30)\n", flags)
+            # Every chatBannedRights the app sends carries the marker.
+            self.assertIn("        effectiveFlags.insert(.mentionAllKnown)\n        return .chatBannedRights(",
+                          tree.read(patch.BANNED_RIGHTS_API))
+            self.assertIn("apiRights = .chatBannedRights(.init(flags: TelegramChatBannedRightsFlags.mentionAllKnown.rawValue, ",
+                          tree.read(patch.CHANNEL_BLACKLIST))
+            # The specific error before the family it belongs to.
+            pending = tree.read(patch.PENDING_MESSAGES)
+            self.assertLess(pending.index('hasPrefix("CHAT_SEND_MENTION_ALL_FORBIDDEN")'),
+                            pending.index('hasPrefix("CHAT_SEND_") && error.hasSuffix("_FORBIDDEN")'))
+            # The row: first, written as "@all ".
+            queries = tree.read(patch.INPUT_QUERIES)
+            self.assertIn("sortedPeers.insert(mentionAllRow, at: 0)\n", queries)
+            self.assertIn('if !query.isEmpty && !"all".hasPrefix(query) {\n', queries)
+            self.assertIn("if message.isChannelPost {\n", queries)
+            self.assertIn("!channel.flags.contains(.isMonoforum)", queries)
+            self.assertIn('data["pluma_mention_all_max_members"] as? Double', queries)
+            self.assertIn('textInputState.replacingFlatRange(range, with: "all ")', tree.read(patch.MENTION_PANEL))
+            self.assertIn("mentionAll: self.mode == .input && plumaIsMentionAllRow(peer)", tree.read(patch.MENTION_PANEL))
+            self.assertEqual(tree.read(patch.GROUP_PERMISSIONS).count("(.banMentionAll, .banMembers),\n"), 2)
+            # A second run finds no upstream text.
+            with self.assertRaises(patch.PatchError):
+                patch.patch_mention_all(tree)
+
+    def test_upstream_changed(self):
+        for i, (rel, old, _, _) in enumerate(patch.MENTION_ALL_EDITS):
+            with self.subTest(edit=i, rel=rel), tempfile.TemporaryDirectory() as d:
+                files = self.upstream()
+                files[rel] = files[rel].replace(old, old[0] + "?" + old[1:], 1)
+                tree = self.tree(pathlib.Path(d), files)
+                with self.assertRaises(patch.PatchError) as e:
+                    patch.patch_mention_all(tree)
+                self.assertIn(rel, str(e.exception))
+
+    def test_string_taken(self):
+        with tempfile.TemporaryDirectory() as d:
+            files = self.upstream()
+            files[patch.STRINGS] += '"Pluma.MentionAll.Title" = "x";\n'
+            tree = self.tree(pathlib.Path(d), files)
+            with self.assertRaisesRegex(patch.PatchError, "Pluma.MentionAll.Title"):
+                patch.patch_mention_all(tree)
+
+    def test_check(self):
+        # Each edit undone, and each English text changed.
+        for i, (rel, old, new, _) in enumerate(patch.MENTION_ALL_EDITS):
+            with self.subTest(edit=i, rel=rel), tempfile.TemporaryDirectory() as d:
+                tree = self.tree(pathlib.Path(d))
+                patch.patch_mention_all(tree)
+                tree.write(rel, tree.read(rel).replace(new, old, 1))
+                with self.assertRaises(patch.PatchError) as e:
+                    patch.verify_mention_all(tree)
+                self.assertIn(rel, str(e.exception))
+        for key, value in patch.MENTION_ALL_STRINGS:
+            with self.subTest(key=key), tempfile.TemporaryDirectory() as d:
+                tree = self.tree(pathlib.Path(d))
+                patch.patch_mention_all(tree)
+                tree.write(patch.STRINGS, tree.read(patch.STRINGS).replace(f'"{value}"', '"x"'))
+                with self.assertRaisesRegex(patch.PatchError, key):
+                    patch.verify_mention_all(tree)
+
+    def test_guards(self):
+        # What the edits rely on, changed: e.g. a flag of Telegram on bit 30,
+        # rights made into TL elsewhere, @all in the exceptions' list.
+        for i, (rel, s, count) in enumerate(patch.MENTION_ALL_GUARDS):
+            for damage in ("added", "removed"):
+                with self.subTest(guard=i, damage=damage), tempfile.TemporaryDirectory() as d:
+                    tree = self.tree(pathlib.Path(d))
+                    patch.patch_mention_all(tree)
+                    text = tree.read(rel)
+                    self.assertEqual(text.count(s), count)
+                    tree.write(rel, text + s if damage == "added" else text.replace(s, ""))
+                    with self.assertRaises(patch.PatchError) as e:
+                        patch.verify_mention_all(tree)
+                    self.assertIn(rel, str(e.exception))
 
 
 if __name__ == "__main__":
