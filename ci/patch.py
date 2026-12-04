@@ -13321,8 +13321,28 @@ MENTION_ALL_LOG_RIGHT_NEW = ("(.banMentionAll, self.presentationData.strings.Plu
 MENTION_ALL_EXCEPTION_OLD = "if banInfo.rights.flags.contains(.banSendMedia) && sendMediaRights.contains(rights) {\n"
 MENTION_ALL_EXCEPTION = ("if (banInfo.rights.flags.contains(.banSendMedia) && sendMediaRights.contains(rights)) "
                          "|| rights == .banMentionAll { // pluma: no short word for @all (task 119)\n")
+# The sheet that deletes a member's messages makes the restriction anew, from
+# rights without "@all"; with the marker that would lift the member's own.
+MENTION_ALL_SHEET = "submodules/TelegramUI/Components/AdminUserActionsSheet/Sources/AdminUserActionsSheet.swift"
+MENTION_ALL_SHEET_OLD = src(" " * 16, """
+    let bannedRights = TelegramChatBannedRights(flags: banFlags, untilDate: Int32.max)
+    for id in self.optionBanSelectedPeers.sorted() {
+        updateBannedRights[id] = bannedRights
+    }
+""")
+MENTION_ALL_SHEET_NEW = src(" " * 16, """
+    for id in self.optionBanSelectedPeers.sorted() {
+        // pluma: a member restricted from "@all" stays so (task 119).
+        var memberFlags = banFlags
+        if let participant = self.component?.peers.first(where: { $0.peer.id == id })?.participant, case let .member(_, _, _, banInfo, _, _) = participant, let banInfo, banInfo.rights.flags.contains(.banMentionAll) {
+            memberFlags.insert(.banMentionAll)
+        }
+        updateBannedRights[id] = TelegramChatBannedRights(flags: memberFlags, untilDate: Int32.max)
+    }
+""")
 # (file, upstream's text, the patched one, how many times).
 MENTION_ALL_EDITS = (
+    (MENTION_ALL_SHEET, MENTION_ALL_SHEET_OLD, MENTION_ALL_SHEET_NEW, 1),
     (BANNED_RIGHTS_FLAGS, MENTION_ALL_FLAGS_OLD, MENTION_ALL_FLAGS, 1),
     (BANNED_RIGHTS_API, MENTION_ALL_FROM_API_OLD, MENTION_ALL_FROM_API, 1),
     (BANNED_RIGHTS_API, MENTION_ALL_TO_API_OLD, MENTION_ALL_TO_API, 1),
