@@ -1722,6 +1722,7 @@ def patch(tree, c):
     patch_premium_colors(tree)
     patch_cdn_downloads(tree, c)
     patch_edges(tree, c)
+    patch_mention_all(tree)
 
     # The build configuration of Make.py, with exactly the keys it reads.
     conf = c.build_configuration()
@@ -5128,6 +5129,7 @@ def verify(tree, c):
     verify_cdn_downloads(tree, c)
     verify_edges(tree, c)
     verify_paths(tree, c)
+    verify_mention_all(tree)
 
     build = tree.read(APP_BUILD)
     if "<string>Telegram</string>" in build or "<string>telegram</string>" in build:
@@ -13007,6 +13009,426 @@ def verify_edges(tree, c):
     for rel in tree.network_sources():
         if rel != EDGE_CONNECTION_M and "MTWebSocketConnection alloc]" in tree.read(rel):
             raise PatchError(f"{rel}: opens an edge connection outside MTTcpConnection")
+
+
+# --- "@all" in groups ---------------------------------------------------------
+#
+# Task 119 of the server repository (ADR 0076 there). "@all" in a basic group or
+# a supergroup mentions every member: the server marks the text with a plain
+# messageEntityMention and mentions each member as if by name, so the counters,
+# the jump to a mention and the notification of a muted group need no edit.
+# What the app needs:
+#   - the right, in chatBannedRights: mention_all, flag 31 (set: only admins
+#     may mention everyone), and the marker mention_all_known, flag 30, which
+#     every chatBannedRights the app sends carries: the server takes flag 31
+#     from rights with the marker and keeps the stored one otherwise, so an
+#     app that does not know the flag does not clear it. TelegramCore keeps
+#     the raw flags of the TL object (TelegramChannelBannedRights.swift
+#     8-22, flags: Int32), and a "true" flag takes no bytes, so the TL code
+#     is as it was: two flags of TelegramChatBannedRightsFlags, the marker
+#     dropped from what the server sends (it never sends it) and added in
+#     apiBannedRights, the only place rights become TL but one: lifting
+#     every restriction of a member sends flags 0 (ChannelBlacklist.swift
+#     32-36), with the marker too, or a member's @all restriction would
+#     outlive the others;
+#   - the first row of the suggestions after "@": "Mention everyone @all"
+#     with the group's avatar, in a basic group or a supergroup, not in a
+#     channel, a monoforum or the comments of a channel's post (the server
+#     mentions no one there); while the query is the start of "all"; for a
+#     member the group lets (hasBannedPermission: its creator and admins are
+#     never restricted, as on the server); in a supergroup of at most
+#     pluma_mention_all_max_members members (app config, 10000 when absent).
+#     The suggestions are .mentions([EnginePeer]) (ChatController.swift 1050
+#     of AccountContext) and the panel builds its rows from peers only
+#     (MentionChatInputContextPanelNode.swift 21-40): the row is the group
+#     itself, first; the members of the input query are users
+#     (searchPeerMembers, scope .mention), so in the input panel a group is
+#     the row of "@all" and nothing else (the search panel adds the group as
+#     a sender, scope .memberSuggestion, and is not touched). Choosing it
+#     writes "@all ", no mention of a peer;
+#   - a tap on "@all" in a message does nothing: upstream resolves the name
+#     "all", which no user has, and says it was not found
+#     (ChatController.swift 9854-9918); the same in the admin log;
+#   - "Mention Everyone (@all)" on the Permissions screen of a group and in a
+#     supergroup member's exceptions, after Pin Messages: both are made of
+#     allGroupPermissionList (ChannelPermissionsController.swift 609-637,
+#     ChannelBannedMemberController.swift 477, 554), as is the count N/M of
+#     the group's profile (PeerInfoProfileItems.swift 1666, 1875). The
+#     short words of the exceptions' lines ("no pin", compactString...) have
+#     none for it, and the line leaves it out;
+#   - the error CHAT_SEND_MENTION_ALL_FORBIDDEN (403): upstream takes every
+#     CHAT_SEND_*_FORBIDDEN of a send for restricted media and lists what the
+#     user cannot send (PendingMessageManager.swift 96-97,
+#     ChatControllerLoadDisplayNode.swift 5247-5249), and of an edit for
+#     Group.ErrorSendRestrictedMedia (RequestEditMessage.swift 250-251,
+#     ChatController.swift 8159-8160); this one says that only admins may
+#     mention everyone;
+#   - the admin log lists the right among the others a change of the default
+#     rights or of a member's restriction added or lifted
+#     (ChatRecentActionsHistoryTransition.swift 772-785, 1139-1152), with
+#     the right's name, after Pin Messages.
+# The texts are keys of the server's language pack (pkg/langpack/own.json
+# there, every language); English is bundled.
+BANNED_RIGHTS_FLAGS = "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramChatBannedRights.swift"
+BANNED_RIGHTS_API = "submodules/TelegramCore/Sources/ApiUtils/TelegramChannelBannedRights.swift"
+CHANNEL_BLACKLIST = "submodules/TelegramCore/Sources/TelegramEngine/Peers/ChannelBlacklist.swift"
+PENDING_MESSAGES = "submodules/TelegramCore/Sources/State/PendingMessageManager.swift"
+REQUEST_EDIT = "submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift"
+CHAT_LOAD_DISPLAY_NODE = "submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift"
+INPUT_QUERIES = "submodules/TelegramUI/Sources/ChatInterfaceStateContextQueries.swift"
+MENTION_PANEL = "submodules/TelegramUI/Sources/MentionChatInputContextPanelNode.swift"
+MENTION_ITEM = "submodules/TelegramUI/Sources/MentionChatInputPanelItem.swift"
+ADMIN_LOG = _UI_COMPONENTS + "Chat/ChatRecentActionsController/Sources/ChatRecentActionsControllerNode.swift"
+ADMIN_LOG_ITEMS = _UI_COMPONENTS + "Chat/ChatRecentActionsController/Sources/ChatRecentActionsHistoryTransition.swift"
+GROUP_PERMISSIONS = "submodules/PeerInfoUI/Sources/ChannelPermissionsController.swift"
+MEMBERS_SEARCH = "submodules/PeerInfoUI/Sources/ChannelMembersSearchContainerNode.swift"
+
+MENTION_ALL_STRINGS = (
+    ("Pluma.MentionAll.Title", "Mention everyone"),
+    ("Pluma.MentionAll.Right", "Mention Everyone (@all)"),
+    ("Pluma.MentionAll.Forbidden", "Only admins can mention everyone in this group."),
+)
+MENTION_ALL_STRINGS_HEAD = "\n// pluma: \"@all\" in groups (task 119).\n"
+
+MENTION_ALL_FLAGS_OLD = ("    public static let banManageLinkedPeers = TelegramChatBannedRightsFlags(rawValue: 1 << 28)\n"
+                         "}\n")
+MENTION_ALL_FLAGS = ("    public static let banManageLinkedPeers = TelegramChatBannedRightsFlags(rawValue: 1 << 28)\n" + src(" " * 4, """
+    // pluma: "@all" (task 119, ADR 0076 of the server). mention_all, flag 31: only admins
+    // may mention everyone in the group. mention_all_known, flag 30: the marker every
+    // chatBannedRights the app sends carries, so that the server takes flag 31 from it
+    // (apiBannedRights); the server never sends it.
+    public static let banMentionAll = TelegramChatBannedRightsFlags(rawValue: Int32(bitPattern: 1 << 31))
+    public static let mentionAllKnown = TelegramChatBannedRightsFlags(rawValue: 1 << 30)
+""") + "}\n")
+MENTION_ALL_FROM_API_OLD = ("                effectiveFlags.remove(TelegramChatBannedRightsFlags(rawValue: 1 << 1))\n"
+                            "                self.init(flags: effectiveFlags, untilDate: untilDate)\n")
+MENTION_ALL_FROM_API = ("                effectiveFlags.remove(TelegramChatBannedRightsFlags(rawValue: 1 << 1))\n"
+                        "                // pluma: the marker of the rights the app sends is not a right (task 119).\n"
+                        "                effectiveFlags.remove(.mentionAllKnown)\n"
+                        "                self.init(flags: effectiveFlags, untilDate: untilDate)\n")
+MENTION_ALL_TO_API_OLD = "        return .chatBannedRights(.init(flags: effectiveFlags.rawValue, untilDate: self.untilDate))\n"
+MENTION_ALL_TO_API = ("        // pluma: the server takes mention_all from rights with the marker (task 119).\n"
+                      "        effectiveFlags.insert(.mentionAllKnown)\n"
+                      "        return .chatBannedRights(.init(flags: effectiveFlags.rawValue, untilDate: self.untilDate))\n")
+MENTION_ALL_UNRESTRICT_OLD = "                    apiRights = .chatBannedRights(.init(flags: 0, untilDate: 0))\n"
+MENTION_ALL_UNRESTRICT = (
+    "                    // pluma: with the marker, so that no restriction of @all is left either (task 119).\n"
+    "                    apiRights = .chatBannedRights(.init(flags: TelegramChatBannedRightsFlags.mentionAllKnown.rawValue, untilDate: 0))\n")
+MENTION_ALL_REASON_OLD = "    case nonPremiumMessagesForbidden\n}\n"
+MENTION_ALL_REASON = ("    case nonPremiumMessagesForbidden\n"
+                      "    // pluma: only admins may mention everyone in the group (task 119).\n"
+                      "    case mentionAllForbidden\n}\n")
+MENTION_ALL_SEND_ERROR_OLD = ('    } else if error.hasPrefix("CHAT_SEND_") && error.hasSuffix("_FORBIDDEN") {\n'
+                              "        return .mediaRestricted\n")
+MENTION_ALL_SEND_ERROR = ('    } else if error.hasPrefix("CHAT_SEND_MENTION_ALL_FORBIDDEN") {\n'
+                          "        // pluma: @all the group does not let the user write (task 119), not restricted media.\n"
+                          "        return .mentionAllForbidden\n"
+                          + MENTION_ALL_SEND_ERROR_OLD)
+MENTION_ALL_EDIT_REASON_OLD = "    case invalidGrouping\n}\n"
+MENTION_ALL_EDIT_REASON = ("    case invalidGrouping\n"
+                           "    // pluma: only admins may mention everyone in the group (task 119).\n"
+                           "    case mentionAllForbidden\n}\n")
+MENTION_ALL_EDIT_ERROR_OLD = ('                    } else if error.errorDescription.hasPrefix("CHAT_SEND_") '
+                              '&& error.errorDescription.hasSuffix("_FORBIDDEN") {\n'
+                              "                        return .error(.restricted)\n")
+MENTION_ALL_EDIT_ERROR = ('                    } else if error.errorDescription.hasPrefix("CHAT_SEND_MENTION_ALL_FORBIDDEN") {\n'
+                          "                        // pluma: @all the group does not let the user write (task 119).\n"
+                          "                        return .error(.mentionAllForbidden)\n"
+                          + MENTION_ALL_EDIT_ERROR_OLD)
+MENTION_ALL_SEND_ALERT_OLD = ("                    case .mediaRestricted:\n"
+                              "                        text = strongSelf.restrictedSendingContentsText()\n"
+                              "                        moreInfo = false\n")
+MENTION_ALL_SEND_ALERT = (MENTION_ALL_SEND_ALERT_OLD
+                          + "                    case .mentionAllForbidden:\n"
+                            "                        // pluma: task 119.\n"
+                            "                        text = strongSelf.presentationData.strings.Pluma_MentionAll_Forbidden\n"
+                            "                        moreInfo = false\n")
+MENTION_ALL_EDIT_ALERT_OLD = ("                case .restricted:\n"
+                              "                    text = strongSelf.presentationData.strings.Group_ErrorSendRestrictedMedia\n")
+MENTION_ALL_EDIT_ALERT = (MENTION_ALL_EDIT_ALERT_OLD
+                          + "                case .mentionAllForbidden:\n"
+                            "                    // pluma: task 119.\n"
+                            "                    text = strongSelf.presentationData.strings.Pluma_MentionAll_Forbidden\n")
+# A tap on "@all": the text of a mention entity, "@" included (StringWithAppliedEntities.swift 320).
+MENTION_ALL_TAP = ('        // pluma: "@all" mentions every member of the group (task 119); there is no one to open.\n'
+                   '        if name.lowercased() == "@all" || name.lowercased() == "all" {\n'
+                   "            return\n"
+                   "        }\n")
+MENTION_ALL_OPEN_OLD = ("    func openPeerMention(_ name: String, navigation: ChatControllerInteractionNavigateToPeer = .default, "
+                        "sourceMessageId: MessageId? = nil, progress: Promise<Bool>? = nil) {\n")
+MENTION_ALL_LOG_OPEN_OLD = "    private func openPeerMention(_ name: String) {\n"
+MENTION_ALL_QUERY_OLD = src(" " * 16, """
+    participants = combineLatest(
+        inlineBots,
+        searchPeerMembers(context: context, peerId: peer.id, chatLocation: chatLocation, query: query, scope: .mention)
+    )
+    |> map { inlineBots, peers -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
+""")
+MENTION_ALL_QUERY = src(" " * 16, """
+    participants = combineLatest(
+        inlineBots,
+        searchPeerMembers(context: context, peerId: peer.id, chatLocation: chatLocation, query: query, scope: .mention),
+        plumaMentionAllRow(context: context, peer: peer, chatLocation: chatLocation, query: normalizedQuery)
+    )
+    |> map { inlineBots, peers, mentionAllRow -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
+""")
+MENTION_ALL_RESULT_OLD = src(" " * 20, """
+    sortedPeers = sortedPeers.filter { peer in
+        return !peer.displayTitle(strings: strings, displayOrder: .firstLast).isEmpty
+    }
+    return { _ in return .mentions(sortedPeers) }
+""")
+MENTION_ALL_RESULT = src(" " * 20, """
+    sortedPeers = sortedPeers.filter { peer in
+        return !peer.displayTitle(strings: strings, displayOrder: .firstLast).isEmpty
+    }
+    // pluma: the row of "@all" goes first (task 119).
+    if let mentionAllRow {
+        sortedPeers.insert(mentionAllRow, at: 0)
+    }
+    return { _ in return .mentions(sortedPeers) }
+""")
+MENTION_ALL_ROW_ANCHOR = "private func updatedContextQueryResultStateForQuery(context: AccountContext, peer: EngineRawPeer?, "
+MENTION_ALL_ROW = src("", """
+    // pluma: the row of "@all" in the suggestions after "@" (task 119, ADR 0076 of the server):
+    // the group itself, which MentionChatInputContextPanelNode shows as "Mention everyone".
+    // In a basic group or a supergroup, not in a channel, a monoforum or the comments of a
+    // channel's post, where the server mentions no one; while the query is the start of
+    // "all"; for a member the group lets mention everyone (its creator and admins always,
+    // hasBannedPermission); in a supergroup of at most pluma_mention_all_max_members members,
+    // over which the server refuses @all.
+    private func plumaMentionAllRow(context: AccountContext, peer: EngineRawPeer, chatLocation: ChatLocation, query: String) -> Signal<EnginePeer?, NoError> {
+        if !query.isEmpty && !"all".hasPrefix(query) {
+            return .single(nil)
+        }
+        switch chatLocation {
+        case .peer:
+            break
+        case let .replyThread(message):
+            if message.isChannelPost {
+                return .single(nil)
+            }
+        case .customChatContents:
+            return .single(nil)
+        }
+        if let group = peer as? TelegramGroup {
+            if group.hasBannedPermission(.banMentionAll) {
+                return .single(nil)
+            }
+            return .single(.legacyGroup(group))
+        }
+        guard let channel = peer as? TelegramChannel, case .group = channel.info, !channel.flags.contains(.isMonoforum), channel.hasBannedPermission(.banMentionAll) == nil else {
+            return .single(nil)
+        }
+        return context.engine.data.get(
+            TelegramEngine.EngineData.Item.Configuration.App(),
+            TelegramEngine.EngineData.Item.Peer.ParticipantCount(id: channel.id)
+        )
+        |> map { appConfiguration, participantCount -> EnginePeer? in
+            var maxMembers = 10000
+            if let data = appConfiguration.data, let value = data["pluma_mention_all_max_members"] as? Double {
+                maxMembers = Int(value)
+            }
+            if let participantCount, participantCount > maxMembers {
+                return nil
+            }
+            return .channel(channel)
+        }
+    }
+
+""") + "\n" + MENTION_ALL_ROW_ANCHOR
+MENTION_ALL_ENTRY_OLD = "    let peer: EnginePeer\n    let revealed: Bool\n"
+MENTION_ALL_ENTRY = ("    let peer: EnginePeer\n    let revealed: Bool\n"
+                     "    // pluma: the row of \"@all\" (task 119).\n"
+                     "    let mentionAll: Bool\n")
+MENTION_ALL_EQUAL_OLD = "return lhs.index == rhs.index && lhs.peer == rhs.peer && lhs.revealed == rhs.revealed\n"
+MENTION_ALL_EQUAL = ("return lhs.index == rhs.index && lhs.peer == rhs.peer && lhs.revealed == rhs.revealed "
+                     "&& lhs.mentionAll == rhs.mentionAll\n")
+MENTION_ALL_MAKE_ITEM_OLD = ("inverted: inverted, peer: self.peer, revealed: self.revealed, setPeerIdRevealed: setPeerIdRevealed, "
+                             "peerSelected: peerSelected, removeRequested: removeRequested)\n")
+MENTION_ALL_MAKE_ITEM = ("inverted: inverted, peer: self.peer, revealed: self.revealed, setPeerIdRevealed: setPeerIdRevealed, "
+                         "peerSelected: peerSelected, removeRequested: removeRequested, mentionAll: self.mentionAll)\n")
+MENTION_ALL_MAKE_ENTRY_OLD = ("            entries.append(MentionChatInputContextPanelEntry(index: index, peer: peer, "
+                              "revealed: self.revealedPeerId == peer.id))\n")
+MENTION_ALL_MAKE_ENTRY = ("            entries.append(MentionChatInputContextPanelEntry(index: index, peer: peer, "
+                          "revealed: self.revealedPeerId == peer.id, mentionAll: self.mode == .input && plumaIsMentionAllRow(peer)))\n")
+MENTION_ALL_CHOOSE_OLD = ("                            if let range = mentionQueryRange {\n"
+                          "                                if let addressName = peer.addressName, !addressName.isEmpty {\n")
+MENTION_ALL_CHOOSE = ("                            // pluma: the row of \"@all\" writes \"@all \", no mention of a peer (task 119).\n"
+                      "                            if let range = mentionQueryRange, plumaIsMentionAllRow(peer) {\n"
+                      "                                return (textInputState.replacingFlatRange(range, with: \"all \"), inputMode)\n"
+                      "                            }\n"
+                      + MENTION_ALL_CHOOSE_OLD)
+MENTION_ALL_IS_ROW_ANCHOR = "enum MentionChatInputContextPanelMode {\n"
+MENTION_ALL_IS_ROW = src("", """
+    // pluma: in the suggestions after "@" the group itself is the row of "@all" (task 119):
+    // ChatInterfaceStateContextQueries puts it first, the members it suggests are users.
+    private func plumaIsMentionAllRow(_ peer: EnginePeer) -> Bool {
+        switch peer {
+        case .legacyGroup:
+            return true
+        case let .channel(channel):
+            if case .group = channel.info {
+                return true
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
+""") + "\n" + MENTION_ALL_IS_ROW_ANCHOR
+MENTION_ALL_ITEM_FIELD_OLD = "    fileprivate let removeRequested: (EnginePeer.Id) -> Void\n"
+MENTION_ALL_ITEM_FIELD = ("    fileprivate let removeRequested: (EnginePeer.Id) -> Void\n"
+                          "    // pluma: the row of \"@all\" (task 119): the group's avatar, \"Mention everyone @all\".\n"
+                          "    fileprivate let mentionAll: Bool\n")
+MENTION_ALL_ITEM_INIT_OLD = ("peerSelected: @escaping (EnginePeer) -> Void, removeRequested: @escaping (EnginePeer.Id) -> Void) {\n"
+                             "        self.context = context\n")
+MENTION_ALL_ITEM_INIT = ("peerSelected: @escaping (EnginePeer) -> Void, removeRequested: @escaping (EnginePeer.Id) -> Void, "
+                         "mentionAll: Bool) {\n"
+                         "        self.context = context\n"
+                         "        self.mentionAll = mentionAll\n")
+MENTION_ALL_ITEM_TEXT_OLD = src(" " * 12, """
+    let title = item.peer.displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder)
+    var username: String?
+    let string = NSMutableAttributedString()
+    string.append(NSAttributedString(string: title, font: primaryFont, textColor: item.presentationData.theme.list.itemPrimaryTextColor))
+    if let addressName = item.peer.addressName, !addressName.isEmpty {
+""")
+MENTION_ALL_ITEM_TEXT = src(" " * 12, """
+    // pluma: the row of "@all" reads "Mention everyone @all" (task 119).
+    let title = item.mentionAll ? item.presentationData.strings.Pluma_MentionAll_Title : item.peer.displayTitle(strings: item.presentationData.strings, displayOrder: item.presentationData.nameDisplayOrder)
+    var username: String?
+    let string = NSMutableAttributedString()
+    string.append(NSAttributedString(string: title, font: primaryFont, textColor: item.presentationData.theme.list.itemPrimaryTextColor))
+    if item.mentionAll {
+        string.append(NSAttributedString(string: " @all", font: secondaryFont, textColor: item.presentationData.theme.list.itemSecondaryTextColor))
+        username = "@all"
+    } else if let addressName = item.peer.addressName, !addressName.isEmpty {
+""")
+MENTION_ALL_RIGHT_TITLE_OLD = "    } else if right.contains(.banEditRank) {\n        if defaultPermissions {\n"
+MENTION_ALL_RIGHT_TITLE = ("    } else if right.contains(.banMentionAll) {\n"
+                           "        // pluma: task 119.\n"
+                           "        return strings.Pluma_MentionAll_Right\n"
+                           + MENTION_ALL_RIGHT_TITLE_OLD)
+MENTION_ALL_RIGHT_ROW_OLD = "            (.banPinMessages, .pinMessages),\n"
+MENTION_ALL_RIGHT_ROW = ("            (.banPinMessages, .pinMessages),\n"
+                         "            // pluma: \"@all\" (task 119), after pinning; members' right, as the right to send.\n"
+                         "            (.banMentionAll, .banMembers),\n")
+MENTION_ALL_LOG_RIGHT = "(.banPinMessages, self.presentationData.strings.Channel_AdminLog_PinMessages),\n"
+MENTION_ALL_LOG_RIGHT_NEW = ("(.banMentionAll, self.presentationData.strings.Pluma_MentionAll_Right), "
+                             "// pluma: task 119\n")
+MENTION_ALL_EXCEPTION_OLD = "if banInfo.rights.flags.contains(.banSendMedia) && sendMediaRights.contains(rights) {\n"
+MENTION_ALL_EXCEPTION = ("if (banInfo.rights.flags.contains(.banSendMedia) && sendMediaRights.contains(rights)) "
+                         "|| rights == .banMentionAll { // pluma: no short word for @all (task 119)\n")
+# The sheet that deletes a member's messages makes the restriction anew, from
+# rights without "@all"; with the marker that would lift the member's own.
+MENTION_ALL_SHEET = "submodules/TelegramUI/Components/AdminUserActionsSheet/Sources/AdminUserActionsSheet.swift"
+MENTION_ALL_SHEET_OLD = src(" " * 16, """
+    let bannedRights = TelegramChatBannedRights(flags: banFlags, untilDate: Int32.max)
+    for id in self.optionBanSelectedPeers.sorted() {
+        updateBannedRights[id] = bannedRights
+    }
+""")
+MENTION_ALL_SHEET_NEW = src(" " * 16, """
+    for id in self.optionBanSelectedPeers.sorted() {
+        // pluma: a member restricted from "@all" stays so (task 119).
+        var memberFlags = banFlags
+        if let participant = self.component?.peers.first(where: { $0.peer.id == id })?.participant, case let .member(_, _, _, banInfo, _, _) = participant, let banInfo, banInfo.rights.flags.contains(.banMentionAll) {
+            memberFlags.insert(.banMentionAll)
+        }
+        updateBannedRights[id] = TelegramChatBannedRights(flags: memberFlags, untilDate: Int32.max)
+    }
+""")
+# (file, upstream's text, the patched one, how many times).
+MENTION_ALL_EDITS = (
+    (MENTION_ALL_SHEET, MENTION_ALL_SHEET_OLD, MENTION_ALL_SHEET_NEW, 1),
+    (BANNED_RIGHTS_FLAGS, MENTION_ALL_FLAGS_OLD, MENTION_ALL_FLAGS, 1),
+    (BANNED_RIGHTS_API, MENTION_ALL_FROM_API_OLD, MENTION_ALL_FROM_API, 1),
+    (BANNED_RIGHTS_API, MENTION_ALL_TO_API_OLD, MENTION_ALL_TO_API, 1),
+    (CHANNEL_BLACKLIST, MENTION_ALL_UNRESTRICT_OLD, MENTION_ALL_UNRESTRICT, 1),
+    (PENDING_MESSAGES, MENTION_ALL_REASON_OLD, MENTION_ALL_REASON, 1),
+    (PENDING_MESSAGES, MENTION_ALL_SEND_ERROR_OLD, MENTION_ALL_SEND_ERROR, 1),
+    (REQUEST_EDIT, MENTION_ALL_EDIT_REASON_OLD, MENTION_ALL_EDIT_REASON, 1),
+    (REQUEST_EDIT, MENTION_ALL_EDIT_ERROR_OLD, MENTION_ALL_EDIT_ERROR, 1),
+    (CHAT_LOAD_DISPLAY_NODE, MENTION_ALL_SEND_ALERT_OLD, MENTION_ALL_SEND_ALERT, 1),
+    (CHAT_CONTROLLER, MENTION_ALL_EDIT_ALERT_OLD, MENTION_ALL_EDIT_ALERT, 1),
+    (CHAT_CONTROLLER, MENTION_ALL_OPEN_OLD, MENTION_ALL_OPEN_OLD + MENTION_ALL_TAP, 1),
+    (ADMIN_LOG, MENTION_ALL_LOG_OPEN_OLD, MENTION_ALL_LOG_OPEN_OLD + MENTION_ALL_TAP, 1),
+    (INPUT_QUERIES, MENTION_ALL_QUERY_OLD, MENTION_ALL_QUERY, 1),
+    (INPUT_QUERIES, MENTION_ALL_RESULT_OLD, MENTION_ALL_RESULT, 1),
+    (INPUT_QUERIES, MENTION_ALL_ROW_ANCHOR, MENTION_ALL_ROW, 1),
+    (MENTION_PANEL, MENTION_ALL_ENTRY_OLD, MENTION_ALL_ENTRY, 1),
+    (MENTION_PANEL, MENTION_ALL_EQUAL_OLD, MENTION_ALL_EQUAL, 1),
+    (MENTION_PANEL, MENTION_ALL_MAKE_ITEM_OLD, MENTION_ALL_MAKE_ITEM, 1),
+    (MENTION_PANEL, MENTION_ALL_MAKE_ENTRY_OLD, MENTION_ALL_MAKE_ENTRY, 1),
+    (MENTION_PANEL, MENTION_ALL_CHOOSE_OLD, MENTION_ALL_CHOOSE, 1),
+    (MENTION_PANEL, MENTION_ALL_IS_ROW_ANCHOR, MENTION_ALL_IS_ROW, 1),
+    (MENTION_ITEM, MENTION_ALL_ITEM_FIELD_OLD, MENTION_ALL_ITEM_FIELD, 1),
+    (MENTION_ITEM, MENTION_ALL_ITEM_INIT_OLD, MENTION_ALL_ITEM_INIT, 1),
+    (MENTION_ITEM, MENTION_ALL_ITEM_TEXT_OLD, MENTION_ALL_ITEM_TEXT, 1),
+    (GROUP_PERMISSIONS, MENTION_ALL_RIGHT_TITLE_OLD, MENTION_ALL_RIGHT_TITLE, 1),
+    (GROUP_PERMISSIONS, MENTION_ALL_RIGHT_ROW_OLD, MENTION_ALL_RIGHT_ROW, 2),
+    (MEMBERS_SEARCH, MENTION_ALL_EXCEPTION_OLD, MENTION_ALL_EXCEPTION, 2),
+    (ADMIN_LOG_ITEMS, "\n" + " " * 28 + MENTION_ALL_LOG_RIGHT, "\n" + " " * 28 + MENTION_ALL_LOG_RIGHT + " " * 28 + MENTION_ALL_LOG_RIGHT_NEW, 1),
+    (ADMIN_LOG_ITEMS, "\n" + " " * 16 + MENTION_ALL_LOG_RIGHT, "\n" + " " * 16 + MENTION_ALL_LOG_RIGHT + " " * 16 + MENTION_ALL_LOG_RIGHT_NEW, 1),
+)
+# What the edits rely on, counted after them: the two flags are Pluma's alone
+# (a new flag of Telegram on bit 30 or 31 means a new place for them, ADR 0076
+# of the server); rights become TL only in apiBannedRights and the
+# unrestriction, and the default rights go through apiBannedRights; one
+# CHAT_SEND_*_FORBIDDEN branch in each error mapping, after Pluma's; one input
+# query for mentions, whose members are users; one list of a group's rights
+# with Pin Messages twice (forum and not) and one list of every right
+# (exceptions of the Permissions screen) without "@all", so its lines need no
+# word for it.
+MENTION_ALL_GUARDS = (
+    (BANNED_RIGHTS_FLAGS, "1 << 30)", 1),
+    (BANNED_RIGHTS_FLAGS, "1 << 31)", 1),
+    (BANNED_RIGHTS_API, ".chatBannedRights(.init(", 1),
+    (CHANNEL_BLACKLIST, ".chatBannedRights(.init(", 1),
+    (CHANNEL_BLACKLIST, "bannedRights: rights.apiBannedRights))", 1),
+    (CHANNEL_BLACKLIST, "apiRights = rights.apiBannedRights\n", 1),
+    (PENDING_MESSAGES, 'error.hasPrefix("CHAT_SEND_")', 1),
+    (REQUEST_EDIT, 'error.errorDescription.hasPrefix("CHAT_SEND_")', 1),
+    (INPUT_QUERIES, "scope: .mention)", 1),
+    (GROUP_PERMISSIONS, "(.banPinMessages, .pinMessages),\n", 3),
+    (GROUP_PERMISSIONS, "(.banMentionAll, ", 2),
+    (GROUP_PERMISSIONS, "for (rights, _) in internal_allPossibleGroupPermissionList {\n", 1),
+)
+UPSTREAM_PATHS += tuple(sorted({rel for rel, _, _, _ in MENTION_ALL_EDITS} - set(UPSTREAM_PATHS)))
+
+
+def mention_all_entries():
+    """The entries of the English strings, as the file writes them."""
+    return [f'"{key}" = "{value}";' for key, value in MENTION_ALL_STRINGS]
+
+
+def patch_mention_all(tree):
+    """The "@all" of groups: the right, the row of the suggestions, the tap, the error."""
+    for key, _ in MENTION_ALL_STRINGS:
+        tree.expect(STRINGS, f'"{key}" = ', 0)
+    text = tree.read(STRINGS)
+    tree.write(STRINGS, text + ("" if text.endswith("\n") else "\n") + MENTION_ALL_STRINGS_HEAD
+               + "".join(entry + "\n" for entry in mention_all_entries()))
+    for rel, old, new, count in MENTION_ALL_EDITS:
+        tree.replace(rel, old, new, count=count)
+
+
+def verify_mention_all(tree):
+    strings = tree.read(STRINGS)
+    for (key, _), entry in zip(MENTION_ALL_STRINGS, mention_all_entries()):
+        if strings.count(f'"{key}" = ') != 1 or entry + "\n" not in strings:
+            raise PatchError(f"{STRINGS}: {key} is not there once in English")
+    for rel, old, new, count in MENTION_ALL_EDITS:
+        text = tree.read(rel)
+        if text.count(new) != count or (old not in new and old in text):
+            raise PatchError(f"{rel}: an edit of \"@all\" is not there ({new.strip().splitlines()[-1][:80]!r})")
+    for rel, s, count in MENTION_ALL_GUARDS:
+        found = tree.read(rel).count(s)
+        if found != count:
+            raise PatchError(f"{rel}: {found} occurrences of {s!r}, expected {count}; "
+                             "\"@all\" relies on what upstream changed")
 
 
 def main(argv=None):
