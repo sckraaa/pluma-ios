@@ -102,16 +102,15 @@ TELEGRAM_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
     "95.161.76.100/32",
 ))
 
-# The MTProto engine of a build: MtProtoKit, which the edits below are for. The
-# Rust engine of third-party/mtproto-engine is in every build, for macOS and
-# behind Debug Settings; it takes its addresses and keys from MtProtoKit's
-# context, and the patch must stop if it becomes the default on iOS.
+# The MTProto engine of a build: MtProtoKit, which the edits below are for: the
+# paths, the edges and the CDN are in its connections. Upstream runs the Rust
+# engine of third-party/mtproto-engine by default from 13.5; it connects by
+# itself, past all of them. A choice in Debug Settings and the server's
+# mtproto_engine_rust_disabled work as upstream.
 NETWORK_ENGINE = "submodules/TelegramCore/Sources/SyncCore/SyncCore_NetworkEngineSettings.swift"
-NETWORK_ENGINE_DEFAULT = ("        #if os(macOS)\n"
-                          "        return NetworkEngineSettings(engine: .rust)\n"
-                          "        #else\n"
-                          "        return NetworkEngineSettings(engine: .mtProtoKit)\n"
-                          "        #endif\n")
+NETWORK_ENGINE_DEFAULT_OLD = "        return NetworkEngineSettings(engine: .rust)\n"
+NETWORK_ENGINE_DEFAULT = ("        // pluma: MtProtoKit, which reaches the server over Pluma's paths and edges.\n"
+                          "        return NetworkEngineSettings(engine: .mtProtoKit)\n")
 
 # Where the network code lives: what verify() scans (without the unit tests,
 # which are not in the app and carry Telegram's addresses as fixtures).
@@ -142,6 +141,8 @@ PRESENTATION_DATA = "submodules/TelegramPresentationData/Sources/PresentationDat
 THEME_SETTINGS = "submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift"
 LEGACY_COLORS = "submodules/LegacyComponents/Sources/TGColor.m"
 AVATAR_NODE = "submodules/AvatarNode/Sources/AvatarNode.swift"
+# The gradients of the letter avatars, for the app and its extensions.
+AVATAR_COLORS = "submodules/AvatarPlaceholderColors/Sources/AvatarPlaceholderColors.swift"
 # People's identity colours: the name colours, those TelegramCore takes for
 # the server's colours 0-6, and the copies of the letter avatars' gradients.
 PEER_NAME_COLORS = "submodules/AccountContext/Sources/PeerNameColors.swift"
@@ -155,6 +156,9 @@ SETTINGS_SEARCH = "submodules/SettingsUI/Sources/Search/SettingsSearchableItems.
 CRASH_REPORTS = "submodules/DebugSettingsUI/Sources/CrashReportsController.swift"
 # The birthday notice of the chat list: what a tap does, its text, its close.
 CHAT_LIST = "submodules/ChatListUI/Sources/ChatListControllerNode.swift"
+# The screen of chats upstream opens by default from 13.5 on; the one above is
+# left for its killswitch.
+CHAT_LIST_V2 = "submodules/TelegramUI/Components/ChatList/ChatListV2Screen/Sources/ChatListV2ScreenFolders.swift"
 CHAT_LIST_NOTICE = "submodules/TelegramUI/Components/ChatList/ChatListHeaderNoticeComponent/Sources/ChatListNoticeItem.swift"
 CHAT_LIST_PANELS = "submodules/TelegramUI/Components/GlobalControlPanelsContext/Sources/GlobalControlPanelsContext.swift"
 # The birthday row of a contact's profile.
@@ -205,11 +209,13 @@ MEDIA_EDITOR = "submodules/TelegramUI/Components/MediaEditorScreen/Sources/Media
 MEDIA_TOOLS = "submodules/TelegramUI/Components/MediaEditorScreen/Sources/MediaToolsScreen.swift"
 DRAWING_SCREEN = "submodules/DrawingUI/Sources/DrawingScreen.swift"
 PICKER_TOOLBAR = "submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift"
+# The captions of a story's speech.
+STORY_CAPTIONS = "submodules/TelegramUI/Components/MediaEditorScreen/Sources/CaptionsEditScreen.swift"
 # (file, how many times upstream writes the blue).
 MEDIA_EDITOR_ACCENTS = ((CHAT_EDITOR_CONTROLS, 1), (CHAT_EDITOR_COVER, 1), (MEDIA_EDITOR, 4), (MEDIA_TOOLS, 1),
-                        (DRAWING_SCREEN, 2), (PICKER_TOOLBAR, 1))
-# Sections of 13.2 that Pluma's server does not serve and that a client without
-# the server's app config key does not show (wallet_available, news_feed_enabled,
+                        (DRAWING_SCREEN, 2), (PICKER_TOOLBAR, 1), (STORY_CAPTIONS, 1))
+# Sections that Pluma's server does not serve and that a client without
+# the server's app config key does not show (wallet_available, news_feed,
 # agent_bot_ids):
 # (file, the upstream text that decides).
 WALLET_CONFIGURATION = "submodules/WalletContext/Sources/WalletContext.swift"
@@ -219,7 +225,8 @@ OFF_BY_SERVER = (
     (WALLET_CONFIGURATION, "    public static var defaultValue: WalletConfiguration {\n        return WalletConfiguration(\n            isAvailable: false,\n"),
     (WALLET_CONFIGURATION, 'let isAvailable = appConfiguration.data?["wallet_available"] as? Bool ?? self.defaultValue.isAvailable\n'),
     (SETTINGS_ITEMS, "        if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable {\n"),
-    (NEWS_CONFIGURATION, "    return isDevAccount(appConfiguration: appConfiguration) || newsFeedSwitch(appConfiguration: appConfiguration) == true\n"),
+    (NEWS_CONFIGURATION, "    case .disabled, nil:\n        return false\n"),
+    (NEWS_CONFIGURATION, 'public let newsFeedAppConfigurationKey = "news_feed"\n'),
     (AGENT_CONFIGURATION, 'guard peerId.namespace == Namespaces.Peer.CloudUser, let data = appConfiguration.data, let botIds = data["agent_bot_ids"] as? [Any] else {\n'),
 )
 # tgcalls, a submodule of upstream's at the commit the checkout pins: the
@@ -354,6 +361,7 @@ CODE_NAMES = (
 
 # The links the app makes with Telegram's scheme tg://, which Pluma's replaces:
 # (file, text with {scheme}, how many times).
+SETTINGS_V2 = "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/"
 SCHEME_LINKS = (
     # The QR code of a sign-in on another device, and what the scanner of
     # another device accepts: only Pluma's codes sign in to Pluma.
@@ -367,6 +375,7 @@ SCHEME_LINKS = (
     # The link a settings search result copies.
     ("submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift",
      'let link = "{scheme}://settings/\\(item.id)"', 1),
+    (SETTINGS_V2 + "SettingsSearch.swift", 'let link = "{scheme}://settings/\\(item.id)"', 1),
     # Links that open the app from outside: after a chat import, and from the
     # share extension (its scheme, and the story it hands over).
     ("submodules/ChatImportUI/Sources/ChatImportActivityScreen.swift",
@@ -436,6 +445,7 @@ KEPT_TG_LINKS = {
     "submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift": 1,
     "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift": 1,
     "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift": 1,
+    "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsActions.swift": 1,
     "submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorCore/Serialization/RTFImport.swift": 1,
     "submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/Canvas/RTFConversion.swift": 1,
     "submodules/TelegramUI/Sources/ChatPinnedMessageTitlePanelNode.swift": 2,
@@ -444,6 +454,7 @@ KEPT_TG_LINKS = {
     "submodules/UrlWhitelist/Sources/UrlWhitelist.swift": 2,
 }
 KEPT_TELEGRAM_SITES = {
+    "Telegram/NotificationService/Sources/NotificationMediaAttachment.swift": 1,
     "Telegram/NotificationService/Sources/NotificationRecipientAccount.swift": 1,
     "Telegram/NotificationService/Sources/NotificationService.swift": 1,
     "Telegram/SiriIntents/MessageSearchScope.swift": 1,
@@ -460,7 +471,8 @@ KEPT_TELEGRAM_SITES = {
     "submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift": 2,
     "submodules/ContactListUI/Sources/ContactsController.swift": 1,
     "submodules/InstantPageCache/Sources/CachedInternalInstantPages.swift": 4,
-    "submodules/LanguageLinkPreviewUI/Sources/LanguageLinkPreviewContentNode.swift": 1,
+    "submodules/LanguageLinkPreviewUI/Sources/LanguageLinkPreviewController.swift": 1,
+    "submodules/LegacyMediaPickerUI/Sources/LegacyMediaPickers.swift": 1,
     "submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTQuickAck.h": 1,
     "submodules/MtProtoKit/Sources/MTDNS.m": 1,
     "submodules/MtProtoKit/Sources/MTDiscoverConnectionSignals.m": 1,
@@ -471,14 +483,17 @@ KEPT_TELEGRAM_SITES = {
     "submodules/SettingsUI/Sources/LogoutOptionsController.swift": 1,
     "submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift": 1,
     "submodules/SettingsUI/Sources/Privacy and Security/Recent Sessions/RecentSessionsController.swift": 1,
-    "submodules/TelegramAudio/Sources/ManagedAudioSession.swift": 1,
+    "submodules/TelegramAudio/Sources/ManagedAudioSessionTypes.swift": 1,
     "submodules/TelegramCore/Sources/PendingMessages/OutgoingReplyPeer.swift": 1,
     "submodules/TelegramCore/Sources/State/Sync/SyncSequencing.swift": 1,
     "submodules/TelegramPermissionsUI/Sources/PermissionController.swift": 1,
     "submodules/TelegramUI/Components/Chat/ChatMessageRichDataBubbleContentNode/Sources/ChatMessageRichDataBubbleContentNode.swift": 1,
+    "submodules/TelegramUI/Components/ChatMediaSend/Sources/ChatMediaSendMessages.swift": 1,
     "submodules/TelegramUI/Components/GroupStickerPackSetupController/Sources/GroupStickerPackSetupController.swift": 1,
     "submodules/TelegramUI/Components/HorizontalTabsComponent/Sources/HorizontalTabsComponent.swift": 1,
     "submodules/TelegramUI/Components/MessageWidget/WidgetRuntime/Sources/Host/Links.cpp": 2,
+    "submodules/TelegramUI/Components/News/NewsScreen/Sources/NewsFeedAds.swift": 1,
+    "submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode/Sources/PeerInfoGiftsEmptyStateLayout.swift": 1,
     "submodules/TelegramUI/Components/Settings/PasskeysScreen/Sources/PasskeysScreen.swift": 1,
     "submodules/TelegramUI/Sources/Chat/ChatControllerOpenLinkContextMenu.swift": 2,
     "submodules/TelegramUI/Sources/Chat/ChatControllerOpenPeer.swift": 1,
@@ -514,13 +529,15 @@ KEPT_TELEGRAM_NAMES = {
     "submodules/QrCodeUI/Sources/QrCodeScanScreen.swift": 1,
     "submodules/SettingsUI/Sources/Privacy and Security/Recent Sessions/ItemListRecentSessionItem.swift": 1,
     "submodules/SettingsUI/Sources/Themes/EditThemeController.swift": 1,
-    "submodules/ShareController/Sources/ShareController.swift": 1,
     "submodules/Stripe/Sources/STPPaymentConfiguration.m": 1,
+    "submodules/TelegramCallsUI/Sources/Screencast/ScreenCaptureKitScreencastSource.swift": 2,
     "submodules/TelegramCore/Sources/Utils/Log.swift": 2,
+    "submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift": 1,
     "submodules/TelegramUI/Components/Chat/ChatMessageWidgetBubbleContentNode/Sources/ChatMessageWidgetBubbleContentNode.swift": 1,
     "submodules/TelegramUI/Components/MessageWidget/MessageWidgetStress/Sources/MessageWidgetStressRunner.swift": 1,
     "submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift": 1,
     "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift": 1,
+    "submodules/TelegramUI/Components/PeerInfo/ProfileScreen/Sources/Settings/SettingsRowViews.swift": 1,
     "submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/InputBackend/InputDec/Upstream/IDUpstreamInputBackend+Responder.swift": 1,
     "submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/InputBackend/InputDec/Upstream/IDUpstreamInputBackend+Unwitnessed.swift": 7,
     "submodules/TelegramUI/Components/RichTextEditor/Sources/RichTextEditorUIKit/InputBackend/InputDec/Upstream/IDUpstreamInputBackend.swift": 2,
@@ -528,14 +545,16 @@ KEPT_TELEGRAM_NAMES = {
     "submodules/TelegramUI/Components/ShareWithPeersScreen/Sources/CategoryListItemComponent.swift": 1,
     "submodules/TelegramUI/Components/Stars/StarsTransactionsScreen/Sources/StarsTransactionsScreen.swift": 1,
     "submodules/TelegramUI/Components/StorageUsageScreen/Sources/StorageUsageScreen.swift": 1,
+    "submodules/TelegramUI/Components/Wallet/WalletTransactionScreen/Sources/WalletTransactionScreen.swift": 2,
     "submodules/TelegramUI/Sources/Chat/ChatControllerOpenPhoneContextMenu.swift": 1,
     "submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift": 1,
     "submodules/TelegramUI/Sources/ContextMenuMorphDebugController.swift": 1,
     # The SOFTWARE attribute of the STUN messages tgcalls sends to the TURN
-    # servers of a call ("Telegram "): never shown, and the TURN server is
-    # Pluma's own (13.2).
-    "submodules/TgVoipWebrtc/tgcalls/tgcalls/TurnCustomizerImpl.cpp": 1,
-    "submodules/WalletContext/Sources/WalletTonConnect.swift": 1,
+    # servers of a call ("Telegram "), and its comment: never shown, and the
+    # TURN server is Pluma's own.
+    "submodules/TgVoipWebrtc/tgcalls/tgcalls/TurnCustomizerImpl.cpp": 2,
+    # tgcalls' wrapper for macOS, which the iOS build does not compile.
+    "submodules/TgVoipWebrtc/tgcalls/macos/Sources/OngoingCallThreadLocalContext.mm": 1,
     "submodules/WalletContext/Sources/WalletToncenter.swift": 2,
 }
 TG_LITERAL = re.compile(rb'"tg://')
@@ -561,6 +580,7 @@ _SETTINGS_UI = "submodules/SettingsUI/Sources/"
 _UI_COMPONENTS = "submodules/TelegramUI/Components/"
 _PEER_INFO = _UI_COMPONENTS + "PeerInfo/PeerInfoScreen/Sources/"
 _PEER_INFO_PANES = _UI_COMPONENTS + "PeerInfo/PeerInfoVisualMediaPaneNode/Sources/"
+_PROFILE_V2 = _UI_COMPONENTS + "PeerInfo/"
 _SETTINGS_SCREENS = _UI_COMPONENTS + "Settings/"
 # The lists and checks that tell the app's own links from others':
 # (file, Telegram's text, Pluma's, how many times).
@@ -741,8 +761,20 @@ SHARE_LINKS = (
     ("submodules/TelegramCallsUI/Sources/VideoChatScreenInviteMembers.swift", 'return "https://{host}/\\(addressName)"', 1),
     ("submodules/TelegramCallsUI/Sources/Components/MediaStreamComponent.swift",
      'listenerLink: "https://{host}/\\(addressName)?voicechat"', 1),
+    # Profiles again, in the screen of Profile v2: upstream opens it for a bot
+    # whose profile is a widget, and for anyone it turns the screen on for.
+    (_PROFILE_V2 + "ProfileModel/Sources/ProfileTopic.swift", 'return "https://{host}/\\(main)/\\(threadId)"', 1),
+    (_PROFILE_V2 + "ProfileScreen/Sources/Actions/ProfilePaneMenus.swift",
+     'shareCollectionLink = "https://{host}/\\(addressName)/c/\\(collectionId)"', 1),
+    (_PROFILE_V2 + "ProfileScreen/Sources/Actions/ProfileSharingHandler.swift",
+     'self.presentLinkShare(url: "https://{host}/\\(username)", ', 1),
+    (_PROFILE_V2 + "ProfileScreen/Sources/Actions/ProfileSharingHandler.swift",
+     'let url = value.hasPrefix("https://") ? value : "https://{host}/\\(value)"', 1),
+    (_PROFILE_V2 + "ProfileScreen/Sources/Actions/ProfileSharingHandler.swift",
+     'UIPasteboard.general.string = "https://{host}/\\(username)"', 1),
+    (_PROFILE_V2 + "ProfileScreen/Sources/ProfileScreenComponent.swift", 'value = "https://{host}/\\(main)"', 1),
     # Messages of public channels and groups.
-    ("submodules/ShareController/Sources/ShareController.swift", 'url = "https://{host}/\\(addressName)/\\(message.id.id)"', 1),
+    ("submodules/ShareController/Sources/ExternalShare.swift", 'url = "https://{host}/\\(addressName)/\\(message.id.id)"', 1),
     ("submodules/TelegramUI/Sources/Chat/ChatControllerOpenTimecodeContextMenu.swift",
      'let inputCopyText = "https://{host}/\\(addressName)/\\(message.id.id)\\(timestampSuffix)"', 1),
     ("submodules/GalleryUI/Sources/Items/UniversalVideoGalleryItem.swift",
@@ -779,12 +811,17 @@ SHARE_LINKS = (
     ("submodules/QrCodeUI/Sources/QrCodeScreen.swift", '(externalLink ? "https://{host}/socks" : ', 1),
     # The prefixes before a public link's name.
     ("submodules/PeerInfoUI/Sources/ChannelVisibilityController.swift", 'title: NSAttributedString(string: "{host}/",', 1),
+    # The link a chat that becomes private loses, in bold with its host (the text
+    # is Channel.Edit.PrivateConfirmation.Text's and the group's, STRINGS_LINKS).
+    ("submodules/PeerInfoUI/Sources/ChannelVisibilityPrivateConfirmation.swift", 'let linkPrefix = "{host}/" as NSString', 1),
     ("submodules/PeerInfoUI/Sources/ChannelVisibilityController.swift", 'label = "{host}/" + addressName', 1),
     ("submodules/TelegramUI/Sources/CreateGroupController.swift", 'title: NSAttributedString(string: "{host}/",', 1),
     ("submodules/TelegramUI/Sources/CreateChannelController.swift", 'title: NSAttributedString(string: "{host}/",', 1),
     (_SETTINGS_UI + "Themes/EditThemeController.swift", 'title: NSAttributedString(string: "{host}/addtheme/",', 1),
     (_UI_COMPONENTS + "Stickers/StickerPackEditTitleController/Sources/StickerPackEditTitleController.swift",
      'self.inputFieldNode.prefix = "{host}/addstickers/"', 1),
+    (_UI_COMPONENTS + "Stickers/StickerPackEditTitleController/Sources/StickerPackEditTitleController.swift",
+     'Text(text: "{host}/addstickers/", ', 1),
     (_UI_COMPONENTS + "GroupStickerPackSetupController/Sources/GroupStickerPackSetupController.swift",
      'isEmoji ? "{host}/addemoji/" : "{host}/addstickers/"', 1),
 )
@@ -845,7 +882,6 @@ SHARE_KEEP = (
     ("submodules/TelegramUI/Sources/ChatController.swift", 'self.openUrl("https://t.me/nft/\\(slug)", ', 1),
     (_UI_COMPONENTS + "Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift",
      'url: "https://t.me/nft/\\(slug)", ', 1),
-    ("submodules/ShareController/Sources/ShareController.swift", 'link.contains("t.me/nft/")', 1),
     (_UI_COMPONENTS + "Gifts/GiftViewScreen/Sources/GiftAuctionBidScreen.swift", 'link = "https://t.me/auction/\\(slug)"', 2),
     (_UI_COMPONENTS + "Gifts/GiftViewScreen/Sources/GiftAuctionViewScreen.swift", 'link = "https://t.me/auction/\\(slug)"', 2),
     (_UI_COMPONENTS + "TextProcessingScreen/Sources/TextProcessingScreen.swift", '.url("https://t.me/addstyle/\\(slug)")', 1),
@@ -858,6 +894,17 @@ SHARE_KEEP = (
     ("submodules/WebUI/Sources/WebAppController.swift",
      '"\\(scheme)://t.me/\\(addressName)\\(appName)?startapp&addToHomeScreen"', 1),
     ("submodules/BotPaymentsUI/Sources/BotCheckoutWebInteractionControllerNode.swift", 'if host == "t.me" || ', 1),
+    (_PROFILE_V2 + "ProfileScreen/Sources/Actions/ProfileHeaderTapHandler.swift", 'url: "https://t.me/nft/\\(slug)", ', 1),
+    # Comments.
+    (_PROFILE_V2 + "ProfileModel/Sources/ProfileAction.swift", "`https://t.me/<name>`", 1),
+    (_PROFILE_V2 + "ProfileModel/Sources/ProfileChannelContent.swift", "`https://t.me/<main>`", 1),
+    (_PROFILE_V2 + "ProfileModel/Sources/ProfileContent.swift", "`https://t.me/<main>`", 1),
+    (_PROFILE_V2 + "ProfileModel/Sources/ProfileGroupContent.swift", "`https://t.me/<main>`", 1),
+    (_PROFILE_V2 + "ProfileModel/Sources/ProfileTopic.swift", "`https://t.me/<username>/<thread>`", 1),
+    (_PROFILE_V2 + "ProfileModel/Sources/ProfileTopic.swift", "`https://t.me/c/<channel id>/<thread>`", 1),
+    (_PROFILE_V2 + "ProfileScreen/Sources/Actions/ProfileSharingHandler.swift", "`https://t.me/<name>`", 1),
+    (_UI_COMPONENTS + "Stickers/StickerPackEditTitleController/Sources/StickerPackEditTitleController.swift",
+     'the fixed "t.me/addstickers/" part', 1),
     # No link: the QR code's markers before the code is ready, a fake ad of
     # debug builds.
     (_UI_COMPONENTS + "Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift",
@@ -882,6 +929,8 @@ STRINGS_LINKS = (
     ("Username.LinkHint", 1),
     ("Channel.Username.LinkHint", 1),
     ("EmptyGroupInfo.Line3", 1),
+    ("Channel.Edit.PrivateConfirmation.Text", 1),
+    ("Group.Edit.PrivateConfirmation.Text", 1),
     ("PrivacyPhoneNumberSettings.CustomPublicLink", 1),
     ("Business.Links.SimpleLinkInfoUsernamePhone", 2),
     ("Business.Links.SimpleLinkInfoUsername", 1),
@@ -952,7 +1001,7 @@ SIRI_VOCABULARY = "Telegram/Telegram-iOS/{}.lproj/AppIntentVocabulary.plist"
 SIRI_EXTENSION_INTENTS = ("            <key>IntentsSupported</key>\n"
                           "            <array>\n"
                           "                <string>INSendMessageIntent</string>\n"
-                          "                <string>INStartAudioCallIntent</string>\n"
+                          "                <string>INStartCallIntent</string>\n"
                           "                <string>INSearchForMessagesIntent</string>\n"
                           "                <string>INSetMessageAttributeIntent</string>\n"
                           "                <string>INSearchCallHistoryIntent</string>\n"
@@ -962,29 +1011,29 @@ SIRI_EXTENSION_INTENTS = ("            <key>IntentsSupported</key>\n"
 # The order of the phrases below; SelectFriendsIntent and
 # SelectAvatarFriendsIntent are the app's own intents (the widget's
 # configuration), which take no phrases.
-SIRI_INTENTS = ("INSendMessageIntent", "INStartAudioCallIntent", "INSearchCallHistoryIntent",
+SIRI_INTENTS = ("INSendMessageIntent", "INStartCallIntent", "INSearchCallHistoryIntent",
                 "INSearchForMessagesIntent", "INSetMessageAttributeIntent")
 SIRI_UPSTREAM = {
-    "Base": "31cf9077d2d369d92e73bbf8b1bbebc3f2b6f0abaa059313a6324b390110b673",
-    "ar": "822f6056cb74b2b7206c08787a6e6ddf6665712fe5825be113a760df3d119ef1",
-    "be": "9d3469922a0210ba6cf629e8786af757dfd3d9dc2609a878df1a0968b3b9f9d9",
-    "ca": "93dd7e49318b4436040cb1a2a49b8a0255eb6aee7da9911ec60dd63e1060cfc0",
-    "de": "a0390d21e8e0294b1a13015495115dd69db2ce8c10f4e020040d9e650aa00b1a",
-    "en": "31cf9077d2d369d92e73bbf8b1bbebc3f2b6f0abaa059313a6324b390110b673",
-    "es": "8e45479298b1652693fba9ba3e5ab61abf056b9edbfad88f7066cdfdc10bb4fa",
-    "fa": "9a871ac18b17081ada1386b1b8374fd2699cfff33510f6ad39cf1229bd020737",
-    "fr": "61f8002431f4a4a1adfc38bdf2d089a3c3f008d331bf159bf8b2c37540fa6b35",
-    "id": "5a9c092ac8e28a1a1874af9a901958bedcdc5cd4bd6b0cdb38a4627e37055fae",
-    "it": "877e2c8efe8a9af03295a3adac267459994f31b33922f2d929ddaaf98fbe398f",
-    "ko": "71ca8d0cac218bb9f8f55d88db0ddf3f89cc5d5981a645e7af99b1ca88f67ed8",
-    "ms": "eb9b34066d8984444303a31161096a71dead6d87d08016b00cb115a5da46b4d9",
-    "nl": "3855266144d5535dfc5f3e50550af656fa1ac4b8bda0424aadd5606e1f750720",
-    "pl": "2c63f0616b8daecc3e641ac1f63ac8fb298e0e6671247dbc83f7dcbd7c9301c2",
-    "pt": "d9dcd4acb1320852fffca437e849fa6cfe56217d91c302b38b8623d9919012d8",
-    "ru": "8d139f7dd9aa1701e9abf37c791d4aa6f68ffe1488c0bf3be5963a50a49eb6e9",
-    "tr": "bafb5e672f1376dbb0ea5e613cd3219218cc58925507a2868e1e16331e37ee9d",
-    "uk": "fb4ce7af212dab518d143b4d9eccfc453c78fb485f3a7106844bd2e4602dfb62",
-    "uz": "f685d6c0110c9fadae04ca07ccccf2cd1c1f29c802b1051115571cb351b784a8",
+    "Base": "4d7a06a2f3f84e526381c3f91831553a023c9bbdacf54a692e7842a5a4b285b2",
+    "ar": "a7272f091a50b84910018d03d44fb7d500954d5d19cbcd1186ec7bd44067e380",
+    "be": "e6a7e8ae9fb7cf68400213d8f1a0a87e77440fcc31a97c28616ac37ec45dbca2",
+    "ca": "a726f3786d6d77cc37a192db83de7d7030deb67828bc1a14cf7066027fec1fc0",
+    "de": "e1a54338a19644cba7fa1b76dba22bddd6652b3fbacd7e0032ed379b7e77d72f",
+    "en": "4d7a06a2f3f84e526381c3f91831553a023c9bbdacf54a692e7842a5a4b285b2",
+    "es": "8bb9db0548671bcbe675678c8e5b82dbc1b23680dba62c078f24e45827e87cf4",
+    "fa": "8cac6078ab80f0bf1e9f449df1e0d984ae1266aad3ffc53470f5bf06f3ed66af",
+    "fr": "18900e96697dcb89d83f32b5bd9c233b535497c1291e37aa3bb9ec5213a47beb",
+    "id": "2de59bb4cb19c46a0e81aa91d919dd1eaa5f4c6c3e3014cb4134c7a77687e8f7",
+    "it": "8be4bbdf7e3a88965dbd11197b0f017b483017991d24823ce2c513e23f375132",
+    "ko": "4249010d796e0beca48f2e0dbe464f7b6358bf9ba4a510adc50a08b7d89e2ff3",
+    "ms": "124d85cfe091c5be17dd24093e5cf87421a92470d7524fb1f84018cab42ecb5c",
+    "nl": "f53ae487fb3c578c880d6508f67b7dbe0818c940e7581ddf19b9933dae3d1b38",
+    "pl": "c3043c7f0122a5f921950d9f1058dac8f6933c6568133084a892366f213502b8",
+    "pt": "00917bdf7acbf2db437224014ce5ec4427a82861da3701e6bdaa6575e8ffbcd5",
+    "ru": "ea577b2cae4668b294ace10e121cf030d7db4c05697cc863b95b8450fd4bc106",
+    "tr": "7eab6635bf9b57d795efbf2afe643213937225e6580621d43a37a07c841bdc8d",
+    "uk": "090a0ca86162123a624f5bccdbb384663a6550070728ae4cf619f9f2d98f172f",
+    "uz": "ef303e13a7b0c3adec631cd4d00836ac8d3ac7d750fef96359eda39f50909c85",
 }
 # The phrases are Pluma's own, in each language: upstream's name Telegram.
 SIRI_PHRASES = {
@@ -1098,10 +1147,10 @@ UPSTREAM_PATHS = ((VERSIONS, BAZELRC, APP_BUILD, "build-system/Make") + NETWORK_
                   + tuple(sorted({rel for rel, _, _ in SCHEME_LINKS})) + (URL_HANDLING,)
                   + tuple(sorted({rel for rel, _, _, _, _ in CLIENT_LINKS}))
                   + tuple(sorted({rel for rel, _, _, _ in LINK_HOSTS} | {rel for rel, _, _ in SHARE_LINKS + SHARE_KEEP}))
-                  + (DAY_THEME, DARK_THEME, PRESENTATION_DATA, THEME_SETTINGS, LEGACY_COLORS, AVATAR_NODE)
+                  + (DAY_THEME, DARK_THEME, PRESENTATION_DATA, THEME_SETTINGS, LEGACY_COLORS, AVATAR_NODE, AVATAR_COLORS)
                   + (PEER_NAME_COLORS, NOTIFICATION_AVATARS, WIDGET_AVATARS, LIVE_STREAM_AVATARS)
                   + (SETTINGS_ITEMS, SETTINGS_SEARCH, CRASH_REPORTS, WALLET_CONFIGURATION, NEWS_CONFIGURATION, AGENT_CONFIGURATION)
-                  + (CHAT_LIST, CHAT_LIST_NOTICE, CHAT_LIST_PANELS, PROFILE_ITEMS, CONTEXT_MENUS)
+                  + (CHAT_LIST, CHAT_LIST_V2, CHAT_LIST_NOTICE, CHAT_LIST_PANELS, PROFILE_ITEMS, CONTEXT_MENUS)
                   + (CHAT_STATE, CHAT_CONTROLLER, TAG_CONTEXT_MENU, MESSAGE_CONTEXT_MENU, TAG_PANEL, TITLE_PANELS)
                   + (MESSAGE_REACTIONS, UPDATE_INFO)
                   + (MEDIA_FILE, SEARCH_STICKERS, ENTITY_KEYBOARD_INPUT, ENTITY_KEYBOARD_SIGNALS, STICKER_PACK_SCREEN)
@@ -1219,8 +1268,10 @@ def objc_key(pem, indent):
 
 def is_unit_test(rel):
     """Whether a source file belongs to the unit tests, none of which are in
-    the app: the directories Tests, RichTextEditorCoreTests, SiriIntentsTests."""
-    return any(part.endswith("Tests") for part in rel.split("/")[:-1])
+    the app: the directories Tests, RichTextEditorCoreTests, SiriIntentsTests,
+    and the tests tgcalls keeps beside its sources."""
+    return (any(part.endswith("Tests") for part in rel.split("/")[:-1])
+            or rel.startswith(TGCALLS + "/") and rel.endswith("Test.cpp"))
 
 
 class Tree:
@@ -1229,22 +1280,25 @@ class Tree:
         if not (self.root / VERSIONS).is_file() or not (self.root / APP_BUILD).is_file():
             raise PatchError(f"{root}: not a TelegramMessenger/Telegram-iOS checkout")
 
+    def path(self, rel):
+        return self.root / rel
+
     def read(self, rel):
-        return (self.root / rel).read_text(encoding="utf-8")
+        return self.path(rel).read_text(encoding="utf-8")
 
     def write(self, rel, text):
         self.write_bytes(rel, text.encode("utf-8"))
 
     def write_bytes(self, rel, data):
-        p = self.root / rel
+        p = self.path(rel)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
 
     def unlink(self, rel):
-        (self.root / rel).unlink()
+        self.path(rel).unlink()
 
     def sha256(self, rel):
-        p = self.root / rel
+        p = self.path(rel)
         return hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None
 
     def expect_file(self, rel, sha256):
@@ -1259,7 +1313,7 @@ class Tree:
         self.write_bytes(rel, data)
 
     def add_file(self, rel, data):
-        if (self.root / rel).exists():
+        if self.path(rel).exists():
             raise PatchError(f"{rel}: already exists; upstream changed it")
         self.write_bytes(rel, data)
 
@@ -1340,6 +1394,45 @@ class Tree:
                 rel = p.relative_to(self.root).as_posix()
                 if p.is_file() and p.suffix in (".swift", ".m", ".h", ".mm", ".c", ".cpp") and not is_unit_test(rel):
                     yield rel
+
+
+# The modules Telegram's macOS app shares with the iOS one: its checkout has
+# this repository as a submodule and tgcalls beside it.
+CORE_DIRS = ("submodules/TelegramCore/", "submodules/MtProtoKit/", "submodules/Postbox/", "submodules/TelegramVoip/",
+             "submodules/TgVoipWebrtc/", "third-party/td/")
+
+
+class CoreTree(Tree):
+    """A checkout of which only the shared modules are patched: the edits and
+    checks of any other file are left out. tgcalls may be a directory of its
+    own."""
+
+    def __init__(self, root, tgcalls=None):
+        super().__init__(root)
+        self.tgcalls = pathlib.Path(tgcalls) if tgcalls else None
+
+    def path(self, rel):
+        if self.tgcalls and rel.startswith(TGCALLS + "/"):
+            return self.tgcalls / rel[len(TGCALLS) + 1:]
+        return super().path(rel)
+
+    def write_bytes(self, rel, data):
+        if rel.startswith(CORE_DIRS):
+            super().write_bytes(rel, data)
+
+
+def _core_only(name):
+    edit = getattr(Tree, name)
+
+    def wrapped(self, rel, *args, **kwargs):
+        if rel.startswith(CORE_DIRS):
+            edit(self, rel, *args, **kwargs)
+    return wrapped
+
+
+for _name in ("unlink", "expect_file", "replace_file", "add_file", "remove_file", "expect", "replace", "replace_lines",
+              "replace_in_line", "replace_body", "replace_block"):
+    setattr(CoreTree, _name, _core_only(_name))
 
 
 # --- configuration -----------------------------------------------------------
@@ -1565,7 +1658,7 @@ EXTENSIONS = src(" " * 4, """
             ":IntentsExtension",
             ":WidgetExtension",
             ":BroadcastUploadExtension",
-        ],
+        ] + ([":WidgetRuntimeExtension"] if telegram_has_widget_runtime_extension else []),
     }),
 """)
 
@@ -1578,34 +1671,10 @@ def required_configuration_keys(tree):
     return set(re.findall(r"'([a-z_]+)'", m.group(1)))
 
 
-def patch(tree, c):
-    # The upstream is the one upstream.env describes: the schema layer the
-    # server speaks (ADR 0008 of the server repository), the version and the
-    # toolchain the CI installs.
+def patch_network(tree, c):
+    """MtProtoKit and TelegramCore's network: the Pluma server alone."""
+    # The schema layer the server speaks (ADR 0008 of the server repository).
     tree.expect(SERIALIZATION, f"    public func currentLayer() -> UInt {{\n        return {c.layer}\n    }}\n")
-    versions = json.loads(tree.read(VERSIONS))
-    for key, want in (("app", c.version), ("xcode", c.xcode)):
-        if versions.get(key) != want:
-            raise PatchError(f"{VERSIONS}: {key} is {versions.get(key)!r}, upstream.env says {want!r}")
-    if versions.get("bazel", "").split(":")[0] != c.bazel:
-        raise PatchError(f"{VERSIONS}: bazel is {versions.get('bazel')!r}, upstream.env says {c.bazel!r}")
-
-    # What ci/build.sh relies on in Make.py: the build configurations, the
-    # code signing modes, the caches; and the targets the profiles are for.
-    for s in ("elif configuration == 'debug_sim_arm64':", "elif configuration == 'release_sim_arm64':",
-              "elif configuration == 'release_arm64':",
-              "    codesigning_group.add_argument(\n        '--xcodeManagedCodesigning',",
-              "    codesigning_group.add_argument(\n        '--codesigningInformationPath',",
-              "    cacheTypeGroup.add_argument(\n        '--cacheDir',",
-              "    parser.add_argument(\n        '--bazelUserRoot',",
-              "    buildParser.add_argument(\n        '--continueOnError',"):
-        tree.expect(MAKE, s)
-    for suffix, name, _ in TARGETS:
-        tree.expect(BUILD_CONFIGURATION, f"'{suffix}': '{name}'")
-    tree.expect(APP_BUILD, EXTENSIONS)
-    tree.expect(APP_BUILD, '    name = "disableProvisioningProfiles",\n')
-    tree.expect(APP_BUILD, '        ":disableProvisioningProfilesSetting": None,\n', count=9)
-    tree.expect(APP_BUILD, "        <string>group.{telegram_bundle_id}</string>\n")
 
     # MtProtoKit: one datacenter, the Pluma server, for the production and
     # the test backend alike.
@@ -1670,15 +1739,62 @@ def patch(tree, c):
                        f"    NSString *keyString = {objc_key(c.rsa_pem, '')};\n",
                        must_contain=(TELEGRAM_KEY_LINES[2],))
 
-    tree.expect(NETWORK_ENGINE, NETWORK_ENGINE_DEFAULT)
+    tree.replace(NETWORK_ENGINE, NETWORK_ENGINE_DEFAULT_OLD, NETWORK_ENGINE_DEFAULT)
+
+    # Calls: the reflectors are the server's, none of Telegram's is added.
+    tree.expect(CALLS, CALL_CONNECTIONS)
+
+
+def patch_core(tree, c):
+    """The edits of the shared modules (CORE_DIRS) alone, for a CoreTree: what
+    another app made of them takes from here. patch() makes them all."""
+    patch_network(tree, c)
+    patch_code_names(tree, c)
+    patch_links(tree)
+    patch_identity(tree)
+    patch_saved_tags(tree)
+    patch_premium_stickers(tree)
+    patch_app_update(tree)
+    patch_call_parameters(tree)
+    patch_group_calls(tree)
+    patch_cdn_downloads(tree, c)
+    patch_edges(tree, c)
+    patch_mention_all(tree)
+
+
+def patch(tree, c):
+    # The upstream is the one upstream.env describes: the version and the
+    # toolchain the CI installs.
+    versions = json.loads(tree.read(VERSIONS))
+    for key, want in (("app", c.version), ("xcode", c.xcode)):
+        if versions.get(key) != want:
+            raise PatchError(f"{VERSIONS}: {key} is {versions.get(key)!r}, upstream.env says {want!r}")
+    if versions.get("bazel", "").split(":")[0] != c.bazel:
+        raise PatchError(f"{VERSIONS}: bazel is {versions.get('bazel')!r}, upstream.env says {c.bazel!r}")
+
+    # What ci/build.sh relies on in Make.py: the build configurations, the
+    # code signing modes, the caches; and the targets the profiles are for.
+    for s in ("elif configuration == 'debug_sim_arm64':", "elif configuration == 'release_sim_arm64':",
+              "elif configuration == 'release_arm64':",
+              "    codesigning_group.add_argument(\n        '--xcodeManagedCodesigning',",
+              "    codesigning_group.add_argument(\n        '--codesigningInformationPath',",
+              "    cacheTypeGroup.add_argument(\n        '--cacheDir',",
+              "    parser.add_argument(\n        '--bazelUserRoot',",
+              "    buildParser.add_argument(\n        '--continueOnError',"):
+        tree.expect(MAKE, s)
+    for suffix, name, _ in TARGETS:
+        tree.expect(BUILD_CONFIGURATION, f"'{suffix}': '{name}'")
+    tree.expect(APP_BUILD, EXTENSIONS)
+    tree.expect(APP_BUILD, '    name = "disableProvisioningProfiles",\n')
+    tree.expect(APP_BUILD, '        ":disableProvisioningProfilesSetting": None,\n', count=10)
+    tree.expect(APP_BUILD, "        <string>group.{telegram_bundle_id}</string>\n")
+
+    patch_network(tree, c)
 
     # New sections that open on the server's app config alone, which does not
     # turn them on: they must stay behind it.
     for rel, s in OFF_BY_SERVER:
         tree.expect(rel, s)
-
-    # Calls: the reflectors are the server's, none of Telegram's is added.
-    tree.expect(CALLS, CALL_CONNECTIONS)
 
     # The name under the icon and in the share sheet, and the URL scheme of
     # the app's own links (the widget opens the app with it). The bundle ID,
@@ -1707,12 +1823,12 @@ def patch(tree, c):
     patch_premium_stickers(tree)
     premium_for_everyone(tree)
     patch_business(tree)
+    patch_speech_default(tree)
     patch_no_ai_editor(tree)
     patch_translate_emojify(tree)
     patch_app_update(tree)
     patch_video_quality(tree)
     patch_store(tree, c)
-    patch_account_cleanup(tree)
     patch_call_parameters(tree)
     patch_service_account(tree)
     patch_group_calls(tree)
@@ -1794,9 +1910,9 @@ INTRO_PAGE_ZERO = "    [_pageScrollView setPage:0];\n"
 # build, with no reason given, and the pages show nothing there. Pluma's
 # simulator builds are arm64 only and are where the intro is checked, so they
 # make the view as devices do. Device builds compile the same code either way.
-INTRO_GL_OLD = ("- (void)loadGL\n{\n#if TARGET_OS_SIMULATOR && defined(__aarch64__)\n"
+INTRO_GL_OLD = ("    }\n#else\n#if TARGET_OS_SIMULATOR && defined(__aarch64__)\n"
                 "    return;\n#endif\n")
-INTRO_GL = "- (void)loadGL\n{\n    // pluma: the GL view in the arm64 simulator too, as on devices.\n"
+INTRO_GL = "    }\n#else\n    // pluma: the GL view in the arm64 simulator too, as on devices.\n"
 INTRO_WORDMARK = src(" " * 4, """
     // pluma: the title of the first page is the wordmark, as in the Android
     // app: in the colour of the text at 90%, its baseline on the title's (5 pt
@@ -2418,7 +2534,8 @@ def patch_intro_mark(tree):
     tree.replace(INTRO_CONTROLLER, INTRO_IVARS_ANCHOR, INTRO_IVARS)
     for line, added in INTRO_ANIMATE_IN:
         tree.replace(INTRO_CONTROLLER, line, line + added)
-    tree.replace(INTRO_CONTROLLER, INTRO_GL_ADD_OLD, INTRO_GL_ADD)
+    # Both of them: the GL view, and the still picture of a Catalyst build.
+    tree.replace(INTRO_CONTROLLER, INTRO_GL_ADD_OLD, INTRO_GL_ADD, count=2)
     tree.replace(INTRO_CONTROLLER, INTRO_LOAD_ANCHOR, INTRO_LOAD_ANCHOR[:-len("}\n")] + INTRO_LOAD_MARK + "}\n")
     tree.replace(INTRO_CONTROLLER, INTRO_SNAPSHOT_ANCHOR, INTRO_SNAPSHOT_ANCHOR + INTRO_SNAPSHOT)
     tree.replace_lines(INTRO_CONTROLLER, INTRO_LAYOUT_OLD, INTRO_LAYOUT)
@@ -2436,7 +2553,7 @@ def verify_intro_mark(tree):
     if (controller.count(INTRO_LAYOUT_CONSTANTS) != 1 or controller.count(INTRO_LAYOUT) != 1 or "isVertical" in controller
             or controller.count("[self updateFirstPageMarkAnimated:") != 3):
         raise PatchError(f"{INTRO_CONTROLLER}: the intro's pages are not laid out around the first page's mark")
-    if "[self.view addSubview:_glkView];" in controller or controller.count("[self.view insertSubview:_glkView atIndex:0];\n") != 1:
+    if "[self.view addSubview:_glkView];" in controller or controller.count("[self.view insertSubview:_glkView atIndex:0];\n") != 2:
         raise PatchError(f"{INTRO_CONTROLLER}: the GL view can come back over the pages and the mark")
     name = pathlib.PurePath(INTRO_MARK).stem
     if (splash.count("self.controller.firstPageMarkView = self.markNode.view\n") != 1
@@ -2524,6 +2641,16 @@ BIRTHDAY_METHOD = src(" " * 4, """
 
 """)
 
+# The same in the new screen of chats (ChatListV2ScreenFolders.swift), whose
+# notice is the same component.
+BIRTHDAY_OPEN_V2_OLD = BIRTHDAY_OPEN_OLD.replace("self.effectiveContainerNode.currentItemNode", "self.shared.currentPageData.interactionHost")
+BIRTHDAY_METHOD_V2_ANCHOR = ("    /// The header's panels (`ChatListControllerNode.updateNavigationBar`, CLCN:1619-1783): the folder tabs when there is\n"
+                             "    /// more than one folder.\n")
+BIRTHDAY_METHOD_V2 = (BIRTHDAY_METHOD
+                      .replace("effectiveContainerNode.peerSelected", "shared.currentPageData.interactionHost.peerSelected")
+                      .replace("guard !peers.isEmpty, let controller = self.controller else", "guard !peers.isEmpty else")
+                      .replace("        controller.present(actionSheet", "        self.present(actionSheet"))
+
 BIRTHDAY_TEXT_OLD = src(" " * 12, """
     case let .birthdayPremiumGift(peers, _):
         let title: String
@@ -2586,6 +2713,7 @@ BIRTHDAY_PROFILE = (
 # (file, head, tail).
 BIRTHDAY_CASES = (
     (CHAT_LIST, "                        case let .birthdayPremiumGift(", "                        case .reviewLogin:\n"),
+    (CHAT_LIST_V2, "                        case let .birthdayPremiumGift(", "                        case .reviewLogin:\n"),
     (CHAT_LIST_NOTICE, "            case let .birthdayPremiumGift(", "            case let .reviewLogin("),
     (CHAT_LIST_PANELS, "            case .birthdayPremiumGift:\n", "            case .premiumGrace:\n"),
 )
@@ -2598,6 +2726,8 @@ def patch_birthdays(tree):
     tree.expect(STRINGS, BIRTHDAY_TEXT_KEY)
     tree.replace(CHAT_LIST, BIRTHDAY_OPEN_OLD, BIRTHDAY_OPEN)
     tree.replace(CHAT_LIST, BIRTHDAY_METHOD_ANCHOR, BIRTHDAY_METHOD + BIRTHDAY_METHOD_ANCHOR)
+    tree.replace(CHAT_LIST_V2, BIRTHDAY_OPEN_V2_OLD, BIRTHDAY_OPEN)
+    tree.replace(CHAT_LIST_V2, BIRTHDAY_METHOD_V2_ANCHOR, BIRTHDAY_METHOD_V2 + BIRTHDAY_METHOD_V2_ANCHOR)
     tree.replace(CHAT_LIST_NOTICE, BIRTHDAY_TEXT_OLD, BIRTHDAY_TEXT)
     tree.replace(CHAT_LIST_PANELS, BIRTHDAY_CLOSE_OLD, BIRTHDAY_CLOSE)
     for old, new in BIRTHDAY_PROFILE:
@@ -2616,11 +2746,11 @@ def birthday_case(tree, rel, head, tail):
 
 
 def verify_birthdays(tree):
-    opened, text, closed = (birthday_case(tree, *case) for case in BIRTHDAY_CASES)
-    chat_list = tree.read(CHAT_LIST)
-    if ("openPremiumGift(" in opened or "self.openBirthdayChats(peers)\n" not in opened
-            or chat_list.count(BIRTHDAY_METHOD) != 1 or BIRTHDAY_METHOD.count(".peerSelected?(peer, nil, true, true, nil)") != 2):
-        raise PatchError(f"{CHAT_LIST}: the birthday notice does not open the chat")
+    opened, opened_v2, text, closed = (birthday_case(tree, *case) for case in BIRTHDAY_CASES)
+    for rel, case, method in ((CHAT_LIST, opened, BIRTHDAY_METHOD), (CHAT_LIST_V2, opened_v2, BIRTHDAY_METHOD_V2)):
+        if ("openPremiumGift(" in case or "self.openBirthdayChats(peers)\n" not in case
+                or tree.read(rel).count(method) != 1 or method.count(".peerSelected?(peer, nil, true, true, nil)") != 2):
+            raise PatchError(f"{rel}: the birthday notice does not open the chat")
     if ("ChatList_BirthdaySingleText" in text or "ChatList_BirthdayMultipleText" in text
             or text.count("text = item.strings.ContactList_Context_SendMessage\n") != 2):
         raise PatchError(f"{CHAT_LIST_NOTICE}: the birthday notice still offers a gift")
@@ -3368,11 +3498,11 @@ def video_quality_edits():
     # 96 kbit/s must be set here as well. A low sample rate (a Bluetooth
     # headset's microphone) keeps upstream's 64: the recording fails if the
     # writer refuses the settings, and no device has tried 96 at that rate.
-    edits.append((ROUND_VIDEO_RECORDER_NEO, "            audioSettings[AVSampleRateKey] = streamDescription.pointee.mSampleRate\n",
-                   "            audioSettings[AVSampleRateKey] = streamDescription.pointee.mSampleRate\n"
-                   "            if streamDescription.pointee.mSampleRate >= 44100.0 {\n"
-                   "                audioSettings[AVEncoderBitRateKey] = 96_000 // pluma: 64 kbit/s in Telegram (task 052)\n"
-                   "            }\n"))
+    edits.append((ROUND_VIDEO_RECORDER_NEO, "                audioSettings[AVSampleRateKey] = format.sampleRate\n",
+                   "                audioSettings[AVSampleRateKey] = format.sampleRate\n"
+                   "                if format.sampleRate >= 44100.0 {\n"
+                   "                    audioSettings[AVEncoderBitRateKey] = 96_000 // pluma: 64 kbit/s in Telegram (task 052)\n"
+                   "                }\n"))
     edits.append((GIF_CONVERTER, "              AVVideoAverageBitRateKey: @(500000),\n",
                    "              AVVideoAverageBitRateKey: @(1000000), // pluma: 500000 in Telegram (task 052)\n"))
     edits.append((VIDEO_FETCH, VIDEO_DEFAULT_PRESET_OLD, VIDEO_DEFAULT_PRESET))
@@ -4070,11 +4200,11 @@ LOGIN_CODE_EDITS = (
     # Under the code, room for the error line instead of Fragment's room for a
     # screen without a link.
     (LOGIN_CODE_NODE,
-     "                    items.append(AuthorizationLayoutItem(node: self.codeInputView, size: codeFieldSize, spacingBefore: AuthorizationLayoutItemSpacing(weight: 30.0, maxValue: 30.0), spacingAfter: AuthorizationLayoutItemSpacing(weight: canReset || pendingDate != nil ? 0.0 : 104.0, maxValue: canReset ? 0.0 : 104.0)))\n",
+     "                    items.append(AuthorizationLayoutItem(node: self.codeInputView, size: codeFieldSize, spacingBefore: AuthorizationLayoutItemSpacing(weight: 30.0, maxValue: 30.0), spacingAfter: AuthorizationLayoutItemSpacing(weight: canReset || pendingDate != nil ? 0.0 : 104.0, maxValue: canReset || pendingDate != nil ? 0.0 : 104.0)))\n",
      "                    // pluma: the screens of a code in Telegram and of one that did not reach it keep room for\n"
      "                    // the error line under the code (24 pt under it, animateError) over their link, not\n"
      "                    // Fragment's 104 pt for a screen without one (task 076).\n"
-     "                    let codeSpacingAfter = self.isTelegramCodeScreen ? AuthorizationLayoutItemSpacing(weight: 30.0, maxValue: 30.0) : AuthorizationLayoutItemSpacing(weight: canReset || pendingDate != nil ? 0.0 : 104.0, maxValue: canReset ? 0.0 : 104.0)\n"
+     "                    let codeSpacingAfter = self.isTelegramCodeScreen ? AuthorizationLayoutItemSpacing(weight: 30.0, maxValue: 30.0) : AuthorizationLayoutItemSpacing(weight: canReset || pendingDate != nil ? 0.0 : 104.0, maxValue: canReset || pendingDate != nil ? 0.0 : 104.0)\n"
      "                    items.append(AuthorizationLayoutItem(node: self.codeInputView, size: codeFieldSize, spacingBefore: AuthorizationLayoutItemSpacing(weight: 30.0, maxValue: 30.0), spacingAfter: codeSpacingAfter))\n"),
     # The screen fits between the bars and the keyboard.
     (LOGIN_CODE_NODE,
@@ -4440,10 +4570,10 @@ def verify_palette(tree):
 # The app keeps the seven in tables of its own, by number:
 # - letter avatars: a gradient each, the same in light and dark themes, as
 #   (bottom, top), since AvatarNode draws the pair from the top with the
-#   locations [1, 0]. AvatarNode.gradientColors, and copies of it for the
-#   avatars of notifications, the widget, the chat picker of the widget's
-#   settings (the SiriIntents extension) and the reactions of a live
-#   stream. Upstream's avatars of colours 7 to 13 take
+#   locations [1, 0]. avatarPlaceholderGradientColors, which AvatarNode, the
+#   notifications, the widget and the chat picker of the widget's settings
+#   (the SiriIntents extension) draw, and a copy of it for the reactions of a
+#   live stream. Upstream's avatars of colours 7 to 13 take
 #   the gradient of their number % 7, and of the others the one their hue
 #   falls on (calculateAvatarColors), so a blue one among them is sage too.
 #   That hue is the one of the light name colour, so a colour above 13 the
@@ -4499,11 +4629,8 @@ IDENTITY_COLOURS = {
 _AVATAR_COPY = ("private let gradientColors: [NSArray] = [\n",
                 "    [UIColor(rgb: {bottom}).cgColor, UIColor(rgb: {top}).cgColor]", "]\n", True)
 IDENTITY_TABLES = (
-    (AVATAR_NODE, "    public static let gradientColors: [[UIColor]] = [\n",
-     "        [UIColor(rgb: {bottom}), UIColor(rgb: {top})]", "    ]\n", True),
-    (NOTIFICATION_AVATARS, *_AVATAR_COPY),
-    (WIDGET_AVATARS, *_AVATAR_COPY),
-    (INTENT_AVATARS, *_AVATAR_COPY),
+    (AVATAR_COLORS, "public let avatarPlaceholderGradientColors: [[UIColor]] = [\n",
+     "    [UIColor(rgb: {bottom}), UIColor(rgb: {top})]", "]\n", True),
     (LIVE_STREAM_AVATARS, *_AVATAR_COPY),
     (PEER_NAME_COLORS, "    public static var defaultSingleColors: [Int32: Colors] {\n        return [\n",
      "            {id}: Colors(main: UIColor(rgb: {colour}))", "        ]\n    }\n", False),
@@ -4511,6 +4638,9 @@ IDENTITY_TABLES = (
      "                        {colour}", "                    ]\n", False),
 )
 
+# The extensions have no PeerNameColors: for a colour above 13 the server does
+# not list they take the hue of this copy of its fallback, blue.
+AVATAR_FALLBACK = "        return UIColor(rgb: 0x{colour:06x})\n"
 # Where the dark name colours go: the default colours of PeerNameColors, and
 # the options TelegramCore makes of its map.
 NAME_DARK_OLD = "            colors: defaultSingleColors,\n            darkColors: [:],\n"
@@ -4591,6 +4721,7 @@ def patch_identity(tree):
     marks = {i: c[0] for i, c in IDENTITY_COLOURS.items()}
     for table in IDENTITY_TABLES:
         tree.replace(table[0], identity_table(table, TELEGRAM_IDENTITY, {}), identity_table(table, colours, marks))
+    tree.replace(AVATAR_COLORS, AVATAR_FALLBACK.format(colour=TELEGRAM_IDENTITY[5][1]), AVATAR_FALLBACK.format(colour=colours[5][1]))
     tree.replace(PEER_NAME_COLORS, NAME_DARK_OLD, name_dark(dark))
     tree.replace(PEER_NAME_COLORS, NAME_FALLBACK_OLD, NAME_FALLBACK, count=2)
     tree.replace(PEER_COLOR_UPDATES, STATIC_DARK_OLD, static_dark(dark))
@@ -4616,6 +4747,8 @@ def verify_identity(tree):
         want = [c for avatar, name in colours for c in (avatar if avatars else (name,))]
         if table_colours(tree, table) != want:
             raise PatchError(f"{table[0]}: the seven {'letter avatars' if avatars else 'name colours'} are not Pluma's")
+    if tree.read(AVATAR_COLORS).count(AVATAR_FALLBACK.format(colour=colours[5][1])) != 1:
+        raise PatchError(f"{AVATAR_COLORS}: a colour the server does not list falls on Telegram's blue")
     names = tree.read(PEER_NAME_COLORS)
     if name_dark(dark) not in names:
         raise PatchError(f"{PEER_NAME_COLORS}: no dark name colours of Pluma's")
@@ -4784,7 +4917,10 @@ TELEGRAM_WORD = re.compile(r"(?:(?<![0-9A-Za-z_])|(?<=\\n))(Telegram|TELEGRAM)(?
 # they do, in the pinned commit. Keys never change (the code refers to them),
 # nor do URLs, user names or link targets: they are lower case or part of
 # another word (telegram.org, t.me, TelegramTips, (telegram)).
-STRINGS_RENAMED = (585, 638)
+STRINGS_RENAMED = (590, 643)
+# The texts that keep the name: who trained the speech recognition the app
+# runs on the device.
+STRINGS_NAME_KEPT = ("SpeechToTextInfo.Models.Title", "SpeechToTextInfo.Models.Text")
 
 
 def rename_strings(text, name):
@@ -4794,6 +4930,8 @@ def rename_strings(text, name):
 
     def entry(m):
         nonlocal entries, occurrences
+        if m.group(1).split('"')[1] in STRINGS_NAME_KEPT:
+            return m.group(0)
         value, n = TELEGRAM_WORD.subn(lambda w: name if w.group(1) == "Telegram" else name.upper(), m.group(2))
         if n:
             entries += 1
@@ -4828,6 +4966,10 @@ def patch_names(tree, c):
     tree.replace(APP_BUILD, "<string>Telegram iOS Color Theme File</string>",
                  f"<string>{c.app_name} iOS Color Theme File</string>")
 
+    patch_code_names(tree, c)
+
+
+def patch_code_names(tree, c):
     for rel, text, count in CODE_NAMES:
         tree.replace(rel, text.replace("{name}", "Telegram"), text.replace("{name}", c.app_name), count=count)
 
@@ -4981,7 +5123,8 @@ def verify_names(tree, c):
     # patch_login_codes writes them; no other entry names Telegram.
     telegram_app = set(login_code_entries(c))
     for m in STRINGS_ENTRY.finditer(tree.read(STRINGS)):
-        if TELEGRAM_WORD.search(m.group(2)) and m.group(0) not in telegram_app:
+        kept = m.group(1).split('"')[1] in STRINGS_NAME_KEPT or m.group(0) in telegram_app
+        if TELEGRAM_WORD.search(m.group(2)) and not kept:
             raise PatchError(f"{STRINGS}: {m.group(0)[:80]!r} still names Telegram")
     for lang, names in INFOPLIST_NAMES.items():
         rel = INFOPLIST_STRINGS.format(lang)
@@ -5113,6 +5256,7 @@ def verify(tree, c):
     verify_premium_for_everyone(tree)
     verify_business(tree)
     verify_transcribe_view_once(tree)
+    verify_speech_default(tree)
     verify_no_ai_editor(tree)
     verify_translate_emojify(tree)
     verify_app_update(tree)
@@ -5277,6 +5421,12 @@ def verify_business(tree):
 # --- Transcription of voice and round messages ---------------------------------
 # The server transcribes for everybody (messages.transcribeAudio; everybody has
 # Premium, ADR 0041), so the button shows as for a Premium user of Telegram.
+# From 13.5 the device transcribes too, with the models the server lists
+# (messages.getTranscriptionModels). Telegram starts with the server for
+# Premium users and with the device for the others; Pluma starts with the
+# device for everybody, and the server stays a choice (Settings > Data and
+# Storage > Transcription). Without models, or on a device that cannot run
+# them, the server transcribes as before (LocalMessageTranscriptionGate).
 # The server refuses a view-once message, and upstream never offers the button
 # on one: these are its gates, in the layout of a voice message and of a round
 # one. Each gate is the first condition on displayTranscribe, and every place
@@ -5291,19 +5441,36 @@ TRANSCRIBE_VIEW_ONCE_GATES = (
      "                var displayTranscribe = false\n"
      "                if Namespaces.Message.allNonRegular.contains(arguments.message.id.namespace) {\n"
      "                    displayTranscribe = false\n"
-     "                } else if arguments.message.id.peerId.namespace != Namespaces.Peer.SecretChat && !isViewOnceMessage && !arguments.presentationData.isPreview {\n", 1),
+     "                } else if !isViewOnceMessage && !arguments.presentationData.isPreview {\n", 1),
     (TRANSCRIBE_VIDEO_NODE,
      "            let isViewOnceMessage = item.message.minAutoremoveOrClearTimeout == viewOnceTimeout\n", 1),
     (TRANSCRIBE_VIDEO_NODE,
      "                    var displayTranscribe = false\n"
-     "                    if item.message.id.peerId.namespace != Namespaces.Peer.SecretChat && statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {\n", 1),
+     "                    if statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {\n", 1),
 )
 # The places that show the button, all inside the gates above.
 TRANSCRIBE_BUTTON_SETTERS = (
-    (TRANSCRIBE_FILE_NODE, "displayTranscribe = true\n", 4),
-    (TRANSCRIBE_VIDEO_NODE, "displayTranscribe = true\n", 3),
+    (TRANSCRIBE_FILE_NODE, "displayTranscribe = true\n", 5),
+    (TRANSCRIBE_VIDEO_NODE, "displayTranscribe = true\n", 4),
 )
 UPSTREAM_PATHS += tuple(sorted({TRANSCRIBE_FILE_NODE, TRANSCRIBE_VIDEO_NODE} - set(UPSTREAM_PATHS)))
+
+
+SPEECH_SETTINGS = "submodules/TelegramUIPreferences/Sources/SpeechRecognitionSettings.swift"
+SPEECH_DEFAULT_OLD = "            return self.localTranscriptionPremium ?? false\n"
+SPEECH_DEFAULT = ("            // pluma: on the device until the user chooses the server, as without Premium.\n"
+                  "            return self.localTranscriptionPremium ?? true\n")
+UPSTREAM_PATHS += (SPEECH_SETTINGS,)
+
+
+def patch_speech_default(tree):
+    tree.replace(SPEECH_SETTINGS, SPEECH_DEFAULT_OLD, SPEECH_DEFAULT)
+
+
+def verify_speech_default(tree):
+    text = tree.read(SPEECH_SETTINGS)
+    if text.count(SPEECH_DEFAULT) != 1 or "localTranscriptionPremium ?? false" in text:
+        raise PatchError(f"{SPEECH_SETTINGS}: voice messages are not transcribed on the device by default")
 
 
 def verify_transcribe_view_once(tree):
@@ -5321,16 +5488,43 @@ def verify_transcribe_view_once(tree):
 # (AttachmentPanel), of the legacy media caption (LegacyMessageInputPanel) and
 # of the rich text editor (RichTextAttachmentScreen). The chat field keeps
 # isAIEnabled, which also enables its expand button; only the AI button never
-# shows. The two caption panels never enable it. The rich editor's button is
-# made but never added, and its action bar takes the room. The translate mode
-# of the same screen (messages, bios, gallery, Instant View) is left to
-# message translation (task 101, below), which the server turns off until it
-# has a provider.
+# shows. The two caption panels never enable it. The rich editor leaves its
+# button out, as it does in secret chats. Release 13.5 also offers the model
+# from the menu of the send button and after a dictation (Enhance), and can
+# rewrite every message of a chat: the panel's offersAIEditor, false, stands
+# before each. The translate mode of the same screen (messages, bios, gallery,
+# Instant View) is left to message translation (task 101, below), which the
+# server turns off until it has a provider.
+CHAT_INPUT_PANEL = "submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/"
+SEND_MENU = "submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift"
 NO_AI_EDITOR_EDITS = (
-    ("submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift",
-     "        if self.isAIEnabled, inputHasNonWhitespaceText, let node = self.richTextInputNode {\n",
-     "        // pluma: no AI editor, Pluma runs no language model (task 079); the expand button stays.\n"
-     "        if false && self.isAIEnabled, inputHasNonWhitespaceText, let node = self.richTextInputNode {\n", 1),
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelNode.swift",
+     "    public var isAIEnabled: Bool = false\n",
+     "    public var isAIEnabled: Bool = false\n"
+     "    /// pluma: no AI editor, Pluma runs no language model (task 079); isAIEnabled keeps the expand button.\n"
+     "    public var offersAIEditor: Bool {\n"
+     "        return false\n"
+     "    }\n", 1),
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelNode.swift",
+     "        if self.isAIEnabled, inputHasNonWhitespaceText, !isDictating, ",
+     "        if self.offersAIEditor, inputHasNonWhitespaceText, !isDictating, ", 1),
+    # A dictated text is offered to the same model: Enhance over the field and on
+    # the live card, and the rewriting of every message a chat sends.
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelDictationEnhance.swift",
+     "guard let panel = self.panel, panel.isAIEnabled, let context = panel.context,",
+     "guard let panel = self.panel, panel.offersAIEditor, let context = panel.context,", 1),
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelDictationLive.swift",
+     "        card.isEnhanceAvailable = panel.isAIEnabled\n",
+     "        card.isEnhanceAvailable = panel.offersAIEditor\n", 1),
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelDictationLive.swift",
+     "        guard panel.isAIEnabled, island.superview === glassContainer,",
+     "        guard panel.offersAIEditor, island.superview === glassContainer,", 1),
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelDictationAlwaysUse.swift",
+     "guard let panel = self.panel, panel.isAIEnabled, self.alwaysAISettings?.mode != nil,",
+     "guard let panel = self.panel, panel.offersAIEditor, self.alwaysAISettings?.mode != nil,", 1),
+    (SEND_MENU,
+     "if mediaPreview == nil, selfController.chatDisplayNode.textInputPanelNode?.isAIEnabled == true, ",
+     "if mediaPreview == nil, selfController.chatDisplayNode.textInputPanelNode?.offersAIEditor == true, ", 1),
     ("submodules/AttachmentUI/Sources/AttachmentPanel.swift",
      "            if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data[\"ios_disable_ai_chat\"] as? Double, value == 1.0 {\n"
      "            } else if let peerId = self.presentationInterfaceState.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {\n"
@@ -5344,21 +5538,12 @@ NO_AI_EDITOR_EDITS = (
      "        }\n",
      "        // pluma: no AI editor for a caption, Pluma runs no language model (task 079).\n", 1),
     ("submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift",
-     "                containerSize: CGSize(width: availableSize.width - sideInset * 2.0 - bottomRowInsets.left - bottomRowInsets.right - actionBarSpacing * 2.0 - aiButtonSize.width - sendButtonSize.width, height: 44.0)\n",
-     "                containerSize: CGSize(width: availableSize.width - sideInset * 2.0 - bottomRowInsets.left - bottomRowInsets.right - actionBarSpacing - sendButtonSize.width, height: 44.0) // pluma: no AI button\n", 1),
-    ("submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift",
-     "            let aiButtonFrame = CGRect(origin: CGPoint(x: sideInset + bottomRowInsets.left, y: availableSize.height - bottomInset - 6.0 - aiButtonSize.height), size: aiButtonSize)\n"
-     "            if let aiButtonView = self.aiButton.view {\n"
-     "                if aiButtonView.superview == nil {\n"
-     "                    self.addSubview(aiButtonView)\n"
-     "                }\n"
-     "                transition.setFrame(view: aiButtonView, frame: aiButtonFrame)\n"
-     "            }\n",
-     "            // pluma: no AI editor, Pluma runs no language model (task 079); the button is never added.\n"
-     "            let _ = aiButtonSize\n", 1),
-    ("submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift",
-     "            let actionBarFrame = CGRect(origin: CGPoint(x: sideInset + bottomRowInsets.left + aiButtonSize.width + actionBarSpacing, y: availableSize.height - bottomInset - 6.0 - actionBarSize.height), size: actionBarSize)\n",
-     "            let actionBarFrame = CGRect(origin: CGPoint(x: sideInset + bottomRowInsets.left, y: availableSize.height - bottomInset - 6.0 - actionBarSize.height), size: actionBarSize) // pluma: no AI button\n", 1),
+     "            let aiButtonSize: CGSize\n"
+     "            if self.isSecretChat {\n",
+     "            let aiButtonSize: CGSize\n"
+     "            // pluma: no AI editor, Pluma runs no language model (task 079): the button is left out of every chat,\n"
+     "            // as upstream leaves it out of secret ones.\n"
+     "            if true || self.isSecretChat {\n", 1),
 )
 # What would open the editor past the edits: another place that enables a
 # caption's AI button or adds the rich editor's. Upstream adding one stops
@@ -5366,10 +5551,17 @@ NO_AI_EDITOR_EDITS = (
 NO_AI_EDITOR_GUARDS = (
     ("submodules/AttachmentUI/Sources/AttachmentPanel.swift", "isAIEnabled = true", 0),
     ("submodules/TelegramUI/Components/LegacyMessageInputPanel/Sources/LegacyMessageInputPanel.swift", "isAIEnabled = true", 0),
-    ("submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift", "self.aiButton.view", 0),
+    ("submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift", "self.aiButton.update(", 1),
     ("submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift", "isAIButtonVisible = true", 1),
+    # Enabling the panel, its button made but not shown, and the expand button.
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelNode.swift", "self.isAIEnabled", 2),
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelDictation.swift", "isAIEnabled", 0),
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelDictationEnhance.swift", "isAIEnabled", 0),
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelDictationLive.swift", "isAIEnabled", 0),
+    (CHAT_INPUT_PANEL + "ChatTextInputPanelDictationAlwaysUse.swift", "isAIEnabled", 0),
+    (SEND_MENU, "isAIEnabled", 0),
 )
-UPSTREAM_PATHS += tuple(sorted({edit[0] for edit in NO_AI_EDITOR_EDITS} - set(UPSTREAM_PATHS)))
+UPSTREAM_PATHS += tuple(sorted({edit[0] for edit in NO_AI_EDITOR_EDITS + NO_AI_EDITOR_GUARDS} - set(UPSTREAM_PATHS)))
 
 
 def patch_no_ai_editor(tree):
@@ -5445,105 +5637,23 @@ def verify_translate_emojify(tree):
 
 # --- account directories on a fresh install ----------------------------------
 #
-# Task 080 of the server repository. On the first launch after an install the
-# first account (the login's auth record) could lose its directory while the
-# person signed in, and the app came back to the intro screen right after a
-# successful auth.signUp, with no error (the owner's report of 2026-11-11, and
-# the same on 2026-11-01, docs/tasks/029-ios-install-from-site.md):
-#   - managedCleanupAccounts (AccountManager.swift 395-480) deletes every
-#     account-* directory that no record names. It takes the names from one
-#     view of the records, then deletes on the global utility queue later. The
-#     first view at launch is empty; meanwhile beginNewAuth creates the auth
-#     record and accountWithId its account-<id>/postbox
-#     (SharedAccountContext.swift 846-848, 1944-1948; Postbox.swift 1584), and
-#     a late delete removes the live directory. SQLite keeps the open files, so
-#     the login works on unlinked files to the end;
-#   - after the login switchToAuthorizedAccount (Authorization.swift 18-39)
-#     turns the auth record into an account record and SharedAccountContext
-#     opens account-<id> again (SharedAccountContext.swift 684): it is
-#     empty, accountWithId answers .unauthorized, the record is deleted
-#     (795-799) and beginNewAuth starts a new login with new keys.
-# The server saw auth.signUp answered and, 0.14 s later, the client close the
-# key and make new ones with nothing sent in between.
-# The directories are now matched with the records inside a transaction of
-# the account manager, where the records are current: an auth record is
-# created in one before its directory, and an account record replaces it in
-# one. A directory no record names is moved aside there (a rename, quick on
-# the manager's queue) and deleted later on the utility queue, with any left
-# by an earlier launch.
-
-ACCOUNT_CLEANUP_OLD = src(" " * 12, """
-    var validPaths = Set<String>()
-    for record in view.records {
-        if let temporarySessionId = record.temporarySessionId, temporarySessionId != currentTemporarySessionId {
-            continue
-        }
-        validPaths.insert("\\(accountRecordIdPathName(record.id))")
-    }
-    if let record = view.currentAuthAccount {
-        validPaths.insert("\\(accountRecordIdPathName(record.id))")
-    }
-
-    DispatchQueue.global(qos: .utility).async {
-        if let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: rootPath), includingPropertiesForKeys: [], options: []) {
-            for url in files {
-                if url.lastPathComponent.hasPrefix("account-") {
-                    if !validPaths.contains(url.lastPathComponent) {
-                        try? FileManager.default.removeItem(at: url)
-                    }
-                }
-            }
-        }
-    }
-""")
-ACCOUNT_CLEANUP = src(" " * 12, """
-    // pluma: the directories are matched with the records inside a
-    // transaction, where they are current: a view taken earlier may predate
-    // the auth record of a login whose directory exists (task 080).
-    let _ = (accountManager.transaction { transaction -> Void in
-        var validPaths = Set<String>()
-        for record in transaction.getRecords() {
-            if let temporarySessionId = record.temporarySessionId, temporarySessionId != currentTemporarySessionId {
-                continue
-            }
-            validPaths.insert("\\(accountRecordIdPathName(record.id))")
-        }
-        if let record = transaction.getCurrentAuth() {
-            validPaths.insert("\\(accountRecordIdPathName(record.id))")
-        }
-        if let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: rootPath), includingPropertiesForKeys: [], options: []) {
-            for url in files {
-                if url.lastPathComponent.hasPrefix("account-") {
-                    if !validPaths.contains(url.lastPathComponent) {
-                        try? FileManager.default.moveItem(at: url, to: URL(fileURLWithPath: rootPath).appendingPathComponent("removed-account-\\(UUID().uuidString)"))
-                    }
-                }
-            }
-        }
-    }).start(completed: {
-        DispatchQueue.global(qos: .utility).async {
-            if let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: rootPath), includingPropertiesForKeys: [], options: []) {
-                for url in files {
-                    if url.lastPathComponent.hasPrefix("removed-account-") {
-                        try? FileManager.default.removeItem(at: url)
-                    }
-                }
-            }
-        }
-    })
-""")
-
-
-def patch_account_cleanup(tree):
-    """Account directories are matched with the records in a transaction, so
-    the cleanup at launch never removes the directory of a login."""
-    tree.replace(ACCOUNT_MANAGER, ACCOUNT_CLEANUP_OLD, ACCOUNT_CLEANUP)
+# Task 080 of the server repository: on the first launch after an install the
+# cleanup at launch could delete the directory of a login and bring the app back
+# to the intro right after a successful auth.signUp. Upstream matches the
+# directories with the records in one transaction from 13.5 on
+# (removeUnusedAccountDirectories), as Pluma's edit did before; it must stay so.
+ACCOUNT_CLEANUP_GUARDS = (
+    ("removeUnusedAccountDirectories(accountManager: accountManager, rootPath: rootPath, "
+     "currentTemporarySessionId: currentTemporarySessionId)", 1),
+    ("    return accountManager.transaction { transaction -> [URL] in\n        var validPaths = Set<String>()\n"
+     "        for record in transaction.getRecords() {\n", 1),
+    ("        if let record = transaction.getCurrentAuth() {\n", 1),
+)
 
 
 def verify_account_cleanup(tree):
-    text = tree.read(ACCOUNT_MANAGER)
-    if text.count(ACCOUNT_CLEANUP) != 1 or ACCOUNT_CLEANUP_OLD in text:
-        raise PatchError(f"{ACCOUNT_MANAGER}: the account directories are still matched with a view of the records")
+    for s, count in ACCOUNT_CLEANUP_GUARDS:
+        tree.expect(ACCOUNT_MANAGER, s, count=count)
 
 
 # --- call quality from the server ---------------------------------------------
@@ -5572,7 +5682,7 @@ def verify_account_cleanup(tree):
 #   video_max_bitrate_kbps   1000 * 1024 bit/s       100-20000       adjustBitratePreferences, camera setMaxBitrate
 #   screen_max_bitrate_kbps  none: WebRTC's by size  100-20000       adjustBitratePreferences, screen setMaxBitrate
 #   start_bitrate_kbps       none: WebRTC's 300      30-20000        CallConfig bitrate_config.start_bitrate_bps
-#   video_fps                25                      1-60            VideoCaptureInterfaceObject, adaptVideoSource
+#   video_fps                30                      1-60            VideoCaptureInterfaceObject, adaptVideoSource
 #
 # The keys, units and ranges are the server's (pkg/phonecalls/parameters.go,
 # docs/ops/calls.md there): a kbit/s is 1000 bit/s, while tgcalls writes its
@@ -5585,9 +5695,10 @@ def verify_account_cleanup(tree):
 #     (webrtc_voice_engine.cc UpdateAllowedBitrateRange 1105-1126); the trial's
 #     min and max replace it in the allocator's constraints
 #     (audio_send_stream.cc 847-850), so the estimate moves Opus inside it.
-#     Field trials are process-wide and InitFieldTrialsFromString keeps the
-#     pointer (field_trial.cc 163-170): every string set is kept for the life of
-#     the process.
+#     Field trials are process-wide and DeprecatedGlobalFieldTrials::Set keeps
+#     the pointer (deprecated_global_field_trials.cc): every string set is kept
+#     for the life of the process. The engine sets its own trials with each call,
+#     so a call without the key does not inherit the range of the one before.
 #   - Every integer key is read with its presence, not as tgcalls'
 #     getCustomParameterInt, which answers 0 for an absent key; the server
 #     never sends 0.
@@ -5604,8 +5715,8 @@ def verify_account_cleanup(tree):
 #     kbit/s WebRTC drops the first 720p frames and steps the resolution down
 #     (research video.md, "Start bitrate"). WebRTC's default is 300000
 #     (bitrate_settings.h 41-45). It covers the start of the call only.
-#   - video_fps: the camera is captured at 30 and adapted to 25
-#     (VideoCaptureInterfaceImpl.cpp 129, 131, DarwinInterface adaptVideoSource);
+#   - video_fps: the camera is captured at 30 and not held lower
+#     (VideoCaptureInterfaceImpl.cpp 112, 130, 132; 25 before 13.5);
 #     the key is applied when the call takes the camera. The capture object
 #     is the call's own (PresentationCall.swift 1570-1572); a call moved to a
 #     conference hands it over (1094-1095), so the conference keeps the rate.
@@ -5651,7 +5762,7 @@ CALL_ENGINE_HELPERS = src("", """
         int videoMaxBitrateBps = 1000 * 1024;
         int screencastMaxBitrateBps = 0; // none: WebRTC's default by frame size
         int startBitrateBps = 0; // none: WebRTC's 300 kbit/s
-        int videoFps = 0; // none: the capture's own adaptation, 25
+        int videoFps = 0; // none: the capture's own adaptation, 30
     };
 
     int plumaCustomParameterInt(std::map<std::string, json11::Json> const &parameters, std::string const &name, int min, int max, int fallback) {
@@ -5691,12 +5802,12 @@ CALL_ENGINE_HELPERS = src("", """
         return result;
     }
 
-    // The field trials with Opus' bitrate range added. InitFieldTrialsFromString
-    // keeps the pointer and the trials are process-wide, so each string set
-    // lives as long as the process.
+    // The field trials with Opus' bitrate range added. The trials are
+    // process-wide and keep the pointer, so each string set lives as long as
+    // the process.
     const char *plumaFieldTrials(const char *trials, PlumaCallParameters const &parameters) {
         std::ostringstream string;
-        string << (trials ? trials : "") << "WebRTC-Audio-Allocation/min:" << parameters.audioMinBitrateBps << "bps,max:" << parameters.audioMaxBitrateBps << "bps/";
+        string << trials << "WebRTC-Audio-Allocation/min:" << parameters.audioMinBitrateBps << "bps,max:" << parameters.audioMaxBitrateBps << "bps/";
         static std::mutex mutex;
         static std::set<std::string> *kept = new std::set<std::string>();
         std::lock_guard<std::mutex> lock(mutex);
@@ -5764,8 +5875,27 @@ CALL_PARSED = "        \n" + src(" " * 8, """
     // pluma: call quality from phoneCall.custom_parameters (task 077).
     _plumaParameters = plumaCallParameters(_customParameters);
     if (_plumaParameters.audioMinBitrateBps != 0) {
-        webrtc::field_trial::InitFieldTrialsFromString(plumaFieldTrials(webrtc::field_trial::GetFieldTrialString(), _plumaParameters));
+        webrtc::DeprecatedGlobalFieldTrials::Set(plumaFieldTrials(fieldTrials, _plumaParameters));
     }
+""")
+# The engine's own field trials, named so that Opus' range can be added to them.
+CALL_TRIALS = src("", """
+    "WebRTC-Audio-MinimizeResamplingOnMobile/Enabled/"
+    "WebRTC-Audio-iOS-Holding/Enabled/"
+    "WebRTC-IceFieldTrials/skip_relay_to_non_relay_connections:true/"
+""")
+CALL_TRIALS_OLD = ("        webrtc::DeprecatedGlobalFieldTrials::Set(\n" + textwrap.indent(CALL_TRIALS, " " * 12) + "        );\n")
+CALL_TRIALS_NEW = ("        const char *fieldTrials =\n" + textwrap.indent(CALL_TRIALS, " " * 12).rstrip("\n") + ";\n"
+                   "        webrtc::DeprecatedGlobalFieldTrials::Set(fieldTrials);\n")
+CALL_PROCESSING_OLD = ("        peerConnectionFactoryDependencies.audio_processing_builder = webrtc::CustomAudioProcessing("
+                       "webrtc::BuiltinAudioProcessingBuilder().Build(_webrtcEnvironment));\n")
+CALL_PROCESSING = src(" " * 8, """
+    webrtc::BuiltinAudioProcessingBuilder audioProcessingBuilder;
+    // pluma: RNNoise as in group calls when the server asks (task 077).
+    if (_plumaParameters.audioNoiseSuppression) {
+        audioProcessingBuilder.SetCapturePostProcessing(std::make_unique<PlumaNoiseSuppressor>());
+    }
+    peerConnectionFactoryDependencies.audio_processing_builder = webrtc::CustomAudioProcessing(audioProcessingBuilder.Build(_webrtcEnvironment));
 """)
 CALL_START_ANCHOR = "            callConfig.audio_state = _channelManager->media_engine()->voice().GetAudioState();\n"
 CALL_INCOMING_AUDIO_OLD = "        std::function<void(float)> onAudioLevelUpdated,\n        std::shared_ptr<Threads> threads) :\n"
@@ -5780,8 +5910,8 @@ def call_parameter_edits():
         (CALL_ENGINE, CALL_ENGINE_HELPERS_ANCHOR, CALL_ENGINE_HELPERS_ANCHOR + CALL_ENGINE_HELPERS),
         # Opus' packet.
         (CALL_ENGINE, CALL_OUTGOING_AUDIO_OLD, CALL_OUTGOING_AUDIO),
-        (CALL_ENGINE, "                codec.SetParam(cricket::kCodecParamPTime, 60);\n",
-         "                codec.SetParam(cricket::kCodecParamPTime, audioPacketMs);\n"),
+        (CALL_ENGINE, "                codec.SetParam(webrtc::kCodecParamPTime, 60);\n",
+         "                codec.SetParam(webrtc::kCodecParamPTime, audioPacketMs);\n"),
         (CALL_ENGINE, "                            outgoingAudioContent.value(),\n                            _threads\n",
          "                            outgoingAudioContent.value(),\n                            _threads,\n"
          "                            _plumaParameters.audioPacketMs\n"),
@@ -5794,6 +5924,7 @@ def call_parameter_edits():
          "                            _plumaParameters.audioJitterMinDelayMs\n"),
         # The values, once the parameters are parsed; Opus' range among the
         # field trials.
+        (CALL_ENGINE, CALL_TRIALS_OLD, CALL_TRIALS_NEW),
         (CALL_ENGINE, CALL_PARSED_ANCHOR, CALL_PARSED_ANCHOR + CALL_PARSED),
         (CALL_ENGINE, "    std::map<std::string, json11::Json> _customParameters;\n",
          "    std::map<std::string, json11::Json> _customParameters;\n"
@@ -5806,13 +5937,7 @@ def call_parameter_edits():
              }
          """)),
         # RNNoise.
-        (CALL_ENGINE, "        webrtc::AudioProcessingBuilder builder;\n",
-         "        webrtc::AudioProcessingBuilder builder;\n" + src(" " * 8, """
-             // pluma: RNNoise as in group calls when the server asks (task 077).
-             if (_plumaParameters.audioNoiseSuppression) {
-                 builder.SetCapturePostProcessing(std::make_unique<PlumaNoiseSuppressor>());
-             }
-         """)),
+        (CALL_ENGINE, CALL_PROCESSING_OLD, CALL_PROCESSING),
         # The caps.
         (CALL_ENGINE, src(" " * 4, """
             void adjustBitratePreferences(bool resetStartBitrate) {
@@ -5846,7 +5971,7 @@ def call_parameter_edits():
         """), src(" " * 16, """
             _videoCapture = videoCapture;
             _screencastCapture = nullptr;
-            // pluma: 25 in Telegram; phoneCall.custom_parameters may set it (task 077).
+            // pluma: 30 in Telegram; phoneCall.custom_parameters may set it (task 077).
             if (_plumaParameters.videoFps != 0) {
                 videoCaptureImpl->setAdaptationFramerate(_plumaParameters.videoFps);
             }
@@ -5856,7 +5981,7 @@ def call_parameter_edits():
          "    void setAdaptationFramerate(int framerate); // pluma: task 077\n"),
         (CALL_CAPTURE_HEADER, "    bool _isScreenCapture = false;\n",
          "    bool _isScreenCapture = false;\n"
-         "    int _adaptationFramerate = 25; // pluma: Telegram's literal of updateAspectRateAdaptation (task 077)\n"),
+         "    int _adaptationFramerate = 0; // pluma: 0 for Telegram's kMaxCaptureFramerate (task 077)\n"),
         (CALL_CAPTURE, src("", """
             void VideoCaptureInterfaceObject::setPreferredAspectRatio(float aspectRatio) {
                 _preferredAspectRatio = aspectRatio;
@@ -5868,7 +5993,7 @@ def call_parameter_edits():
                 updateAspectRateAdaptation();
             }
 
-            // pluma: the frame rate the camera is adapted to, 25 in Telegram (task 077).
+            // pluma: the frame rate the camera is adapted to, 30 in Telegram (task 077).
             void VideoCaptureInterfaceObject::setAdaptationFramerate(int framerate) {
                 if (_adaptationFramerate != framerate) {
                     _adaptationFramerate = framerate;
@@ -5876,10 +6001,10 @@ def call_parameter_edits():
                 }
             }
         """)),
-        (CALL_CAPTURE, "adaptVideoSource(_videoSource, (int)width, (int)height, 25);\n",
-         "adaptVideoSource(_videoSource, (int)width, (int)height, _adaptationFramerate);\n"),
-        (CALL_CAPTURE, "adaptVideoSource(_videoSource, _videoCapturerResolution.first, _videoCapturerResolution.second, 25);\n",
-         "adaptVideoSource(_videoSource, _videoCapturerResolution.first, _videoCapturerResolution.second, _adaptationFramerate);\n"),
+        (CALL_CAPTURE, "adaptVideoSource(_videoSource, (int)width, (int)height, kMaxCaptureFramerate);\n",
+         "adaptVideoSource(_videoSource, (int)width, (int)height, _adaptationFramerate != 0 ? _adaptationFramerate : kMaxCaptureFramerate);\n"),
+        (CALL_CAPTURE, "adaptVideoSource(_videoSource, _videoCapturerResolution.first, _videoCapturerResolution.second, kMaxCaptureFramerate);\n",
+         "adaptVideoSource(_videoSource, _videoCapturerResolution.first, _videoCapturerResolution.second, _adaptationFramerate != 0 ? _adaptationFramerate : kMaxCaptureFramerate);\n"),
     )
 
 
@@ -5901,8 +6026,8 @@ def verify_call_parameters(tree):
                     "audio_jitter_buffer_min_delay_ms = 50;"):
         if literal in engine:
             raise PatchError(f"{CALL_ENGINE}: {literal} is still Telegram's literal")
-    if ", 25);" in tree.read(CALL_CAPTURE):
-        raise PatchError(f"{CALL_CAPTURE}: the camera is still adapted to Telegram's 25 frames a second")
+    if ", kMaxCaptureFramerate);" in tree.read(CALL_CAPTURE):
+        raise PatchError(f"{CALL_CAPTURE}: the camera is still held to Telegram's frame rate alone")
 
 
 # --- the service account ----------------------------------------------------
@@ -5923,11 +6048,11 @@ CONTACTS_ITEM = "submodules/ContactsPeerItem/Sources/ContactsPeerItem.swift"
 # (file, how many times). The chat's title (both views), the profile, the
 # header of the profile's edit and the search of the chat list.
 SERVICE_ACCOUNT_SITES = (
-    ("submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift", 1),
+    ("submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift", 2),
     ("submodules/ItemListAvatarAndNameInfoItem/Sources/ItemListAvatarAndNameItem.swift", 1),
     ("submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleComponent.swift", 1),
     ("submodules/TelegramUI/Components/ChatTitleView/Sources/ChatTitleView.swift", 1),
-    (_PEER_INFO + "PeerInfoData.swift", 1),
+    (_UI_COMPONENTS + "PeerInfo/PeerInfoData/Sources/PeerInfoData.swift", 1),
 )
 # The rows of contacts (the contact list, the pickers of people) show a last
 # seen to every user but a bot: upstream has no line for a support account
@@ -6083,6 +6208,7 @@ def verify_service_account(tree):
 # upstream shows it; the server never starts one.
 CALL_MANAGER = "submodules/TelegramCallsUI/Sources/PresentationCallManager.swift"
 GROUP_CALL = "submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift"
+GROUP_CALL_ENGINE = "submodules/TelegramCallsUI/Sources/GroupCallEngineSelection.swift"
 GROUP_CALL_SCREENCAST = "submodules/TelegramCallsUI/Sources/GroupCallScreencast.swift"
 VIDEO_CHAT_SCREEN = "submodules/TelegramCallsUI/Sources/VideoChatScreen.swift"
 MEDIA_STREAM = "submodules/TelegramCallsUI/Sources/Components/MediaStreamComponent.swift"
@@ -6098,6 +6224,7 @@ GROUP_INSTANCE_CUSTOM = TGCALLS + "/tgcalls/group/GroupInstanceCustomImpl.cpp"
 TD_BINDING = "third-party/td/TdBinding/Sources/TdBinding.mm"
 TD_BINDING_HEADER = "third-party/td/TdBinding/Public/TdBinding/TdBinding.h"
 PEER_INFO_CALLS = _PEER_INFO + "PeerInfoScreenCallActions.swift"
+PROFILE_V2_CALLS = _PROFILE_V2 + "ProfileScreen/Sources/Actions/ProfileGroupCallHandler.swift"
 STORY_CAMERA = _UI_COMPONENTS + "CameraScreen/Sources/CameraScreen.swift"
 
 GROUP_CALL_STRINGS = (
@@ -6742,6 +6869,37 @@ _PROFILE_STREAM_OLD = (
     "                    self?.createExternalStream(credentialsPromise: credentialsPromise)\n"
     "                })))\n"
     "            }\n")
+_PROFILE_V2_STREAM_OLD = (
+    "            var canCreateStream = false\n"
+    "            var credentialsPromise: Promise<GroupCallStreamCredentials>?\n"
+    "            switch chatPeer {\n"
+    "            case let .legacyGroup(group):\n"
+    "                if case .creator = group.role {\n"
+    "                    canCreateStream = true\n"
+    "                }\n"
+    "            case let .channel(channel):\n"
+    "                if channel.hasPermission(.manageCalls) {\n"
+    "                    canCreateStream = true\n"
+    "                    let promise = Promise<GroupCallStreamCredentials>()\n"
+    "                    promise.set(context.engine.calls.getGroupCallStreamCredentials(peerId: peerId, isLiveStream: false, revokePreviousCredentials: false) |> `catch` { _ -> Signal<GroupCallStreamCredentials, NoError> in\n"
+    "                        return .never()\n"
+    "                    })\n"
+    "                    credentialsPromise = promise\n"
+    "                }\n"
+    "            default:\n"
+    "                break\n"
+    "            }\n"
+    "            if canCreateStream {\n"
+    "                items.append(.action(ContextMenuActionItem(text: strings.ChannelInfo_CreateExternalStream, icon: { theme in\n"
+    "                    return generateTintedImage(image: UIImage(bundleImageName: \"Chat/Context Menu/VoiceChat\"), color: theme.contextMenu.primaryColor)\n"
+    "                }, action: { [weak self] _, f in\n"
+    "                    f(.dismissWithoutContent)\n"
+    "                    guard let self, !self.environment.presentAccountFrozenInfoIfNeeded() else {\n"
+    "                        return\n"
+    "                    }\n"
+    "                    self.environment.push(CreateExternalMediaStreamScreen(context: context, peerId: peerId, credentialsPromise: credentialsPromise, mode: .create(liveStream: false)))\n"
+    "                })))\n"
+    "            }\n")
 _STREAM_KEY_OLD = (
     "                        let credentialsPromise = Promise<GroupCallStreamCredentials>()\n"
     "                        credentialsPromise.set(call.accountContext.engine.calls.getGroupCallStreamCredentials(peerId: peerId, isLiveStream: false, revokePreviousCredentials: false) |> `catch` { _ -> Signal<GroupCallStreamCredentials, NoError> in return .never() })\n"
@@ -6995,30 +7153,44 @@ def group_call_edits():
         # No screen from the broadcast extension's engine. The branch goes
         # whole: a constant condition would leave code that is never run,
         # which Swift warns about, and the module builds with
-        # -warnings-as-errors.
+        # -warnings-as-errors. The in-app capture of iOS 27 stays: its frames go
+        # out of the app's own engine too.
         (GROUP_CALL,
          "        var useIPCContext = false\n"
-         "        if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data, let value = data[\"ios_use_inprocess_screencast\"] as? Double {\n"
+         "        if let data = appConfiguration.data, let value = data[\"ios_use_inprocess_screencast\"] as? Double {\n"
          "            useIPCContext = value != 0.0\n        }\n"
-         "        \n"
-         "        let embeddedBroadcastImplementationTypePath = self.accountContext.sharedContext.basePath + \"/broadcast-coordination-type-v2\"\n"
-         "        \n"
-         "        let screencastIPCContext: ScreencastIPCContext\n"
-         "        if useIPCContext {\n"
-         "            screencastIPCContext = ScreencastEmbeddedIPCContext(basePath: self.accountContext.sharedContext.basePath)\n"
-         "            let _ = try? \"ipc\".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)\n"
-         "        } else {\n"
-         "            screencastIPCContext = ScreencastInProcessIPCContext(basePath: self.accountContext.sharedContext.basePath, isConference: self.isConference, e2eContext: self.e2eContext)\n"
-         "            let _ = try? \"legacy\".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)\n"
-         "        }\n",
+         "\n"
+         "        let embeddedBroadcastImplementationTypePath = ",
          src(" " * 8, """
              // pluma: the screen goes out of the app's own engine, which encrypts it end to end, not the broadcast
              // extension's, which does not, whatever ios_use_inprocess_screencast says (task 094). "legacy" tells the
              // extension to hand its frames to the app (BroadcastUploadExtension.swift 339-351).
-             let embeddedBroadcastImplementationTypePath = self.accountContext.sharedContext.basePath + "/broadcast-coordination-type-v2"
-
-             let screencastIPCContext: ScreencastIPCContext = ScreencastInProcessIPCContext(basePath: self.accountContext.sharedContext.basePath, isConference: self.isConference, e2eContext: self.e2eContext)
-             let _ = try? "legacy".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
+         """)
+         + "        let embeddedBroadcastImplementationTypePath = "),
+        (GROUP_CALL,
+         "        } else if useIPCContext {\n"
+         "            screencastIPCContext = ScreencastEmbeddedIPCContext(basePath: self.accountContext.sharedContext.basePath)\n"
+         "            let _ = try? \"ipc\".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)\n"
+         "        } else {\n"
+         "            screencastIPCContext = ScreencastInProcessIPCContext(source: IpcScreencastFrameSource(",
+         "        } else {\n"
+         "            // pluma: never the broadcast extension's engine (task 094).\n"
+         "            screencastIPCContext = ScreencastInProcessIPCContext(source: IpcScreencastFrameSource("),
+        # The engine Pluma's SFU was built with and tested on, which carries the
+        # state report. 13.5 makes the other one, on a PeerConnection, its
+        # default; it has no report and has not joined the SFU.
+        (GROUP_CALL_ENGINE,
+         "        if isStream {\n"
+         "            return GroupCallEngineSelection(usesReferenceEngine: false, sendsScreenAsCamera: false)\n"
+         "        }\n"
+         "        return GroupCallEngineSelection(\n"
+         "            usesReferenceEngine: debugScreenAsCamera || !(debugCustomEngine || appConfigCustomEngine),\n"
+         "            sendsScreenAsCamera: debugScreenAsCamera,\n"
+         "            allowsAv1ScreenSharing: debugAv1ScreenSharing\n"
+         "        )\n",
+         src(" " * 8, """
+             // pluma: always the custom engine: it reports the state of the call's encryption to the SFU (task 094).
+             return GroupCallEngineSelection(usesReferenceEngine: false, sendsScreenAsCamera: false)
          """)),
         # No frame goes unencrypted.
         (GROUP_CALL,
@@ -7290,6 +7462,9 @@ def group_call_edits():
          "- (bool)plumaDecryptionStalled:(double)window;\n"),
         # No RTMP stream and no live story.
         (PEER_INFO_CALLS, _PROFILE_STREAM_OLD,
+         "            // pluma: no RTMP stream (task 094): no \"Stream with…\".\n"
+         "            let _ = chatPeer\n"),
+        (PROFILE_V2_CALLS, _PROFILE_V2_STREAM_OLD,
          "            // pluma: no RTMP stream (task 094): no \"Stream with…\".\n"
          "            let _ = chatPeer\n"),
         (MEDIA_STREAM, _STREAM_KEY_OLD,
@@ -7599,6 +7774,10 @@ APP_COLOR_EDITS = (
      "                labelColor = UIColor(rgb: 0x7FA082) // pluma: the call screens' speaking colour\n", 1),
     (CALL_CHAT_SEND, "                    tintColor = UIColor(rgb: 0x029dff)\n",
      "                    tintColor = UIColor(rgb: 0x4F6E52) // pluma: the call screens' accent\n", 1),
+    # The light of a dictation: shades of the accent, and Telegram's blue for an
+    # accent of little colour, which Night's sage is.
+    (_UI_COMPONENTS + "Chat/ChatInputDictation/Sources/ChatInputDictationPalette.swift", "UIColor(rgb: 0x3e88f7)",
+     "UIColor(rgb: 0x9dbb9f)", 2),
     # Links on dark surfaces.
     (_UI_COMPONENTS + "ContextControllerImpl/Sources/ContextActionsContainerNode.swift",
      "let linkColor = self.presentationData.theme.overallDarkAppearance ? UIColor(rgb: 0x64d2ff) :",
@@ -7800,6 +7979,8 @@ UPSTREAM_TEXT_EDITS = (
     ("submodules/TelegramCallsUI/Sources/PresentationCall.swift", CONFERENCE_TITLE_OLD, CONFERENCE_TITLE, 1),
     (_PEER_INFO + "PeerInfoScreen.swift", "                                    text: \"Copy Link\",\n",
      "                                    text: self.presentationData.strings.Conversation_ContextMenuCopyLink,\n", 1),
+    (SETTINGS_V2 + "SettingsSearch.swift", '                        text: "Copy Link",\n',
+     "                        text: context.sharedContext.currentPresentationData.with { $0 }.strings.Conversation_ContextMenuCopyLink,\n", 1),
     (_UI_COMPONENTS + "ShareWithPeersScreen/Sources/ShareWithPeersScreen.swift", 'ContextMenuActionItem(text: "New Album", ',
      "ContextMenuActionItem(text: presentationData.strings.Stories_MenuNewAlbum, ", 1),
     (_UI_COMPONENTS + "AttachmentFileController/Sources/AttachmentFileController.swift", 'ContextMenuActionItem(text: "Play", ',
@@ -13114,8 +13295,8 @@ MENTION_ALL_UNRESTRICT_OLD = "                    apiRights = .chatBannedRights(
 MENTION_ALL_UNRESTRICT = (
     "                    // pluma: with the marker, so that no restriction of @all is left either (task 119).\n"
     "                    apiRights = .chatBannedRights(.init(flags: TelegramChatBannedRightsFlags.mentionAllKnown.rawValue, untilDate: 0))\n")
-MENTION_ALL_REASON_OLD = "    case nonPremiumMessagesForbidden\n}\n"
-MENTION_ALL_REASON = ("    case nonPremiumMessagesForbidden\n"
+MENTION_ALL_REASON_OLD = "    case starsBalanceTooLow\n}\n"
+MENTION_ALL_REASON = ("    case starsBalanceTooLow\n"
                       "    // pluma: only admins may mention everyone in the group (task 119).\n"
                       "    case mentionAllForbidden\n}\n")
 MENTION_ALL_SEND_ERROR_OLD = ('    } else if error.hasPrefix("CHAT_SEND_") && error.hasSuffix("_FORBIDDEN") {\n'
@@ -13457,13 +13638,19 @@ def main(argv=None):
     ap.add_argument("--edge-ws-urls", default="",
                     help="the edges of the server through a CDN (task 109): 1 to 4 wss:// addresses by commas, "
                          "in the order the app tries them; empty, none")
+    ap.add_argument("--core", action="store_true",
+                    help="only the modules the macOS app shares (CORE_DIRS), without the checks of the whole app")
+    ap.add_argument("--tgcalls", help="with --core: the checkout of tgcalls, when it is not the source's submodule")
     a = ap.parse_args(argv)
     try:
         c = Config(load_env(a.upstream), load_env(a.app), a.server_ipv4, a.server_port, a.server_ipv6,
                    pathlib.Path(a.rsa_public_key).read_text(), a.team_id, a.dev_cdn_http, a.edge_ws_urls)
-        tree = Tree(a.source)
-        patch(tree, c)
-        verify(tree, c)
+        if a.core:
+            patch_core(CoreTree(a.source, a.tgcalls), c)
+        else:
+            tree = Tree(a.source)
+            patch(tree, c)
+            verify(tree, c)
     except PatchError as e:
         print(f"patch: {e}", file=sys.stderr)
         return 1
