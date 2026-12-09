@@ -1,7 +1,7 @@
 # Builds the Pluma iOS client from the Telegram-iOS release upstream.env pins.
 #
 #   check           the scripts' tests, the patch on a sparse checkout of the
-#                   pinned upstream (layer 233, the server key, no Telegram
+#                   pinned upstream (layer 236, the server key, no Telegram
 #                   address; for the development server, and for the server
 #                   of the repository variables once signed builds are on),
 #                   and lint: seconds, on Linux;

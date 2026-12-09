@@ -119,7 +119,7 @@ def config(**over):
 class ConfigTest(unittest.TestCase):
     def test_repository_config(self):
         c = config(server_ipv6="2001:db8:0:0::1")
-        self.assertEqual((c.bundle_id, c.app_name, c.api_id, c.layer), ("chat.pluma.app", "Pluma", 10002, 233))
+        self.assertEqual((c.bundle_id, c.app_name, c.api_id, c.layer), ("chat.pluma.app", "Pluma", 10002, 236))
         self.assertEqual(c.ipv6, "2001:db8::1")
         conf = c.build_configuration()
         self.assertEqual((conf["bundle_id"], conf["api_id"], conf["team_id"]), ("chat.pluma.app", "10002", "ABCDE12345"))
@@ -665,8 +665,16 @@ class BirthdayTest(unittest.TestCase):
     # lines the patch edits.
     PROFILE = "".join(old if old.endswith("\n") else old + "\n" for old, _ in patch.BIRTHDAY_PROFILE)
 
-    def write(self, tap=TAP, text=TEXT, close=CLOSE, key=KEY, profile=PROFILE):
+    # The same tap in the new screen of chats (ChatListV2ScreenFolders.swift).
+    TAP_V2 = (patch.BIRTHDAY_METHOD_V2_ANCHOR
+              + '                        case let .birthdayPremiumGift(peers, birthdays):\n'
+              '                            self.shared.currentPageData.interactionHost.interaction?.openPremiumGift(peers, birthdays)\n'
+              '                        case .reviewLogin:\n'
+              '                            break\n')
+
+    def write(self, tap=TAP, text=TEXT, close=CLOSE, key=KEY, profile=PROFILE, tap_v2=TAP_V2):
         self.tree.write(patch.CHAT_LIST, tap)
+        self.tree.write(patch.CHAT_LIST_V2, tap_v2)
         self.tree.write(patch.CHAT_LIST_NOTICE, text)
         self.tree.write(patch.CHAT_LIST_PANELS, close)
         self.tree.write(patch.STRINGS, key)
@@ -710,6 +718,16 @@ class BirthdayTest(unittest.TestCase):
                      "                self?.effectiveContainerNode.peerSelected?(peer, nil, true, true, nil)\n",
                      "ActionSheetButtonItem(title: strings.Common_Cancel, action: { dismissAction() })"):
             self.assertIn(line, tap)
+        # The new screen of chats does the same with its own rows.
+        tap_v2 = self.tree.read(patch.CHAT_LIST_V2)
+        self.assertNotIn("openPremiumGift", tap_v2)
+        self.assertNotIn("effectiveContainerNode", tap_v2)
+        self.assertTrue(tap_v2.startswith(patch.BIRTHDAY_METHOD_V2 + patch.BIRTHDAY_METHOD_V2_ANCHOR))
+        for line in ("            self.shared.currentPageData.interactionHost.peerSelected?(peer, nil, true, true, nil)\n",
+                     "                self?.shared.currentPageData.interactionHost.peerSelected?(peer, nil, true, true, nil)\n",
+                     "        self.present(actionSheet, in: .window(.root))\n",
+                     "                            self.openBirthdayChats(peers)\n"):
+            self.assertIn(line, tap_v2)
         # The text offers no gift; the rest of the notice is as it was.
         self.assertEqual(self.tree.read(patch.CHAT_LIST_NOTICE), self.TEXT
                          .replace("    case let .birthdayPremiumGift(peers, _):\n",
@@ -758,12 +776,13 @@ class BirthdayTest(unittest.TestCase):
     def test_upstream_changed(self):
         for part, old, new, rel in (
             ("tap", "openPremiumGift(peers, birthdays)", "openPremiumGift(peers, birthdays, nil)", patch.CHAT_LIST),
+            ("tap_v2", "openPremiumGift(peers, birthdays)", "openPremiumGift(peers, birthdays, nil)", patch.CHAT_LIST_V2),
             ("text", "ChatList_BirthdayMultipleText", "ChatList_BirthdayMultipleGiftText", patch.CHAT_LIST_NOTICE),
             ("close", "timeout: 5.0", "timeout: 4.0", patch.CHAT_LIST_PANELS),
             ("key", '"Send Message"', '"Message"', patch.STRINGS),
         ):
             with self.subTest(part=part):
-                parts = dict(tap=self.TAP, text=self.TEXT, close=self.CLOSE, key=self.KEY)
+                parts = dict(tap=self.TAP, tap_v2=self.TAP_V2, text=self.TEXT, close=self.CLOSE, key=self.KEY)
                 parts[part] = parts[part].replace(old, new)
                 self.write(**parts)
                 with self.assertRaises(patch.PatchError) as e:
@@ -771,10 +790,10 @@ class BirthdayTest(unittest.TestCase):
                 self.assertIn(rel, str(e.exception))
 
     def test_table(self):
-        for rel in (patch.CHAT_LIST, patch.CHAT_LIST_NOTICE, patch.CHAT_LIST_PANELS, patch.STRINGS):
+        for rel in (patch.CHAT_LIST, patch.CHAT_LIST_V2, patch.CHAT_LIST_NOTICE, patch.CHAT_LIST_PANELS, patch.STRINGS):
             self.assertIn(rel, patch.UPSTREAM_PATHS)
         self.assertEqual([rel for rel, _, _ in patch.BIRTHDAY_CASES],
-                         [patch.CHAT_LIST, patch.CHAT_LIST_NOTICE, patch.CHAT_LIST_PANELS])
+                         [patch.CHAT_LIST, patch.CHAT_LIST_V2, patch.CHAT_LIST_NOTICE, patch.CHAT_LIST_PANELS])
 
 
 class MediaEditorAccentTest(unittest.TestCase):
@@ -916,33 +935,23 @@ class AppUpdateTest(unittest.TestCase):
 
 
 class AccountCleanupTest(unittest.TestCase):
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        root = pathlib.Path(self.dir.name)
-        (root / "Telegram").mkdir()
-        (root / "Telegram/BUILD").write_text("")
-        (root / "versions.json").write_text("{}")
-        self.tree = patch.Tree(root)
-        # The loop over the logged-out accounts before it reads view.records
-        # too, and stays.
-        self.other = "            outer: for record in view.records {\n"
-        self.tree.write(patch.ACCOUNT_MANAGER, self.other + patch.ACCOUNT_CLEANUP_OLD + "        })\n")
+    # removeUnusedAccountDirectories, as the pinned commit has it.
+    UPSTREAM = "".join(s for s, _ in patch.ACCOUNT_CLEANUP_GUARDS)
 
-    def tearDown(self):
-        self.dir.cleanup()
-
-    def test_account_cleanup(self):
-        with self.assertRaisesRegex(patch.PatchError, "still matched with a view"):
-            patch.verify_account_cleanup(self.tree)
-        patch.patch_account_cleanup(self.tree)
-        patch.verify_account_cleanup(self.tree)
-        text = self.tree.read(patch.ACCOUNT_MANAGER)
-        self.assertIn(self.other, text)
-        self.assertIn("        for record in transaction.getRecords() {\n", text)
-        self.assertIn("        if let record = transaction.getCurrentAuth() {\n", text)
-        self.assertNotIn("removeItem(at: url)\n                    }\n                }\n            }\n        }\n    }).start(", text)
-        with self.assertRaises(patch.PatchError):
-            patch.patch_account_cleanup(self.tree)
+    def test_guards(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "Telegram").mkdir()
+            (root / "Telegram/BUILD").write_text("")
+            (root / "versions.json").write_text("{}")
+            tree = patch.Tree(root)
+            tree.write(patch.ACCOUNT_MANAGER, self.UPSTREAM)
+            patch.verify_account_cleanup(tree)
+            # The records of a view taken earlier stop the patch.
+            tree.write(patch.ACCOUNT_MANAGER, self.UPSTREAM.replace("transaction.getRecords()", "view.records"))
+            with self.assertRaises(patch.PatchError) as e:
+                patch.verify_account_cleanup(tree)
+            self.assertIn(patch.ACCOUNT_MANAGER, str(e.exception))
 
 
 class SavedTagsTest(unittest.TestCase):
@@ -1152,22 +1161,20 @@ class PremiumStickersTest(unittest.TestCase):
 
 
 class IdentityTest(unittest.TestCase):
-    # The letter avatars of AvatarNode.swift, with the Saved Messages avatar
-    # after them...
-    AVATARS = ('    public static let gradientColors: [[UIColor]] = [\n'
-               '        [UIColor(rgb: 0xff516a), UIColor(rgb: 0xff885e)],\n'
-               '        [UIColor(rgb: 0xffa85c), UIColor(rgb: 0xffcd6a)],\n'
-               '        [UIColor(rgb: 0x665fff), UIColor(rgb: 0x82b1ff)],\n'
-               '        [UIColor(rgb: 0x54cb68), UIColor(rgb: 0xa0de7e)],\n'
-               '        [UIColor(rgb: 0x4acccd), UIColor(rgb: 0x00fcfd)],\n'
-               '        [UIColor(rgb: 0x2a9ef1), UIColor(rgb: 0x72d5fd)],\n'
-               '        [UIColor(rgb: 0xd669ed), UIColor(rgb: 0xe0a2f3)],\n'
-               '    ]\n'
-               '    \n'
-               '    static let savedMessagesColors: [UIColor] = [\n'
-               '        UIColor(rgb: 0x2a9ef1), UIColor(rgb: 0x72d5fd)\n'
-               '    ]\n')
-    # ... their copies in the extensions...
+    # The letter avatars of AvatarPlaceholderColors.swift, with the colour of
+    # one the server does not list after them...
+    AVATARS = ('public let avatarPlaceholderGradientColors: [[UIColor]] = [\n'
+               '    [UIColor(rgb: 0xff516a), UIColor(rgb: 0xff885e)],\n'
+               '    [UIColor(rgb: 0xffa85c), UIColor(rgb: 0xffcd6a)],\n'
+               '    [UIColor(rgb: 0x665fff), UIColor(rgb: 0x82b1ff)],\n'
+               '    [UIColor(rgb: 0x54cb68), UIColor(rgb: 0xa0de7e)],\n'
+               '    [UIColor(rgb: 0x4acccd), UIColor(rgb: 0x00fcfd)],\n'
+               '    [UIColor(rgb: 0x2a9ef1), UIColor(rgb: 0x72d5fd)],\n'
+               '    [UIColor(rgb: 0xd669ed), UIColor(rgb: 0xe0a2f3)],\n'
+               ']\n'
+               '\n'
+               '        return UIColor(rgb: 0x368ad1)\n')
+    # ... their copy in the reactions of a live stream...
     COPY = ('private let gradientColors: [NSArray] = [\n'
             '    [UIColor(rgb: 0xff516a).cgColor, UIColor(rgb: 0xff885e).cgColor],\n'
             '    [UIColor(rgb: 0xffa85c).cgColor, UIColor(rgb: 0xffcd6a).cgColor],\n'
@@ -1226,10 +1233,10 @@ class IdentityTest(unittest.TestCase):
               'dark: nil, isHidden: isHidden, requiredChannelMinBoostLevel: requiredChannelMinBoostLevel, '
               'requiredGroupMinBoostLevel: requiredGroupMinBoostLevel)))\n'
               '                }\n')
-    COPIES = (patch.NOTIFICATION_AVATARS, patch.WIDGET_AVATARS, patch.INTENT_AVATARS, patch.LIVE_STREAM_AVATARS)
+    COPIES = (patch.LIVE_STREAM_AVATARS,)
 
     def upstream(self):
-        files = {patch.AVATAR_NODE: self.AVATARS, patch.PEER_NAME_COLORS: self.NAMES, patch.PEER_COLOR_UPDATES: self.STATIC}
+        files = {patch.AVATAR_COLORS: self.AVATARS, patch.PEER_NAME_COLORS: self.NAMES, patch.PEER_COLOR_UPDATES: self.STATIC}
         files.update({rel: self.COPY for rel in self.COPIES})
         return files
 
@@ -1270,11 +1277,11 @@ class IdentityTest(unittest.TestCase):
         patch.verify_identity(self.tree)
         # Two rows of each table; the Saved Messages avatar is the palette's
         # (patch_palette).
-        self.assertEqual(self.tree.read(patch.AVATAR_NODE), self.AVATARS.replace(
-            "        [UIColor(rgb: 0x4acccd), UIColor(rgb: 0x00fcfd)],\n",
-            "        [UIColor(rgb: 0x2c9c98), UIColor(rgb: 0x5bcbc4)], // pluma: teal\n").replace(
-            "        [UIColor(rgb: 0x2a9ef1), UIColor(rgb: 0x72d5fd)],\n",
-            "        [UIColor(rgb: 0x5b7a5e), UIColor(rgb: 0x7fa082)], // pluma: sage\n"))
+        self.assertEqual(self.tree.read(patch.AVATAR_COLORS), self.AVATARS.replace(
+            "    [UIColor(rgb: 0x4acccd), UIColor(rgb: 0x00fcfd)],\n",
+            "    [UIColor(rgb: 0x2c9c98), UIColor(rgb: 0x5bcbc4)], // pluma: teal\n").replace(
+            "    [UIColor(rgb: 0x2a9ef1), UIColor(rgb: 0x72d5fd)],\n",
+            "    [UIColor(rgb: 0x5b7a5e), UIColor(rgb: 0x7fa082)], // pluma: sage\n").replace("0x368ad1", "0x4f6e52"))
         for rel in self.COPIES:
             self.assertEqual(self.tree.read(rel), self.COPY.replace(
                 "    [UIColor(rgb: 0x4acccd).cgColor, UIColor(rgb: 0x00fcfd).cgColor],\n",
@@ -1311,9 +1318,10 @@ class IdentityTest(unittest.TestCase):
     def test_upstream_changed(self):
         # Every table must hold Telegram's seven, in order.
         for rel, old, new in (
-            (patch.AVATAR_NODE, "0x00fcfd", "0x00fcfe"),                                      # cyan
-            (patch.AVATAR_NODE, "0xff516a", "0xff516b"),                                      # one of the other five
-            (patch.WIDGET_AVATARS, "]\n", "    [UIColor(rgb: 0x8e8e93).cgColor, UIColor(rgb: 0xb1b1b1).cgColor],\n]\n"),
+            (patch.AVATAR_COLORS, "0x00fcfd", "0x00fcfe"),                                    # cyan
+            (patch.AVATAR_COLORS, "0xff516a", "0xff516b"),                                    # one of the other five
+            (patch.AVATAR_COLORS, "0x368ad1", "0x368ad2"),                                    # the fallback
+            (patch.LIVE_STREAM_AVATARS, "]\n", "    [UIColor(rgb: 0x8e8e93).cgColor, UIColor(rgb: 0xb1b1b1).cgColor],\n]\n"),
             (patch.LIVE_STREAM_AVATARS, "private let gradientColors: [NSArray]", "private let avatarColors: [NSArray]"),
             (patch.PEER_NAME_COLORS, "0x368ad1", "0x3d72ed"),                                 # blue
             (patch.PEER_NAME_COLORS, "darkColors: [:],", "darkColors: defaultDarkColors,"),   # dark colours of its own
@@ -1331,10 +1339,11 @@ class IdentityTest(unittest.TestCase):
     def test_verify(self):
         # Each table and both dark ones are checked on their own.
         for rel, old, new in (
-            (patch.AVATAR_NODE, "[UIColor(rgb: 0x5b7a5e), UIColor(rgb: 0x7fa082)]", "[UIColor(rgb: 0x2a9ef1), UIColor(rgb: 0x72d5fd)]"),
-            (patch.INTENT_AVATARS, "[UIColor(rgb: 0x5b7a5e).cgColor, UIColor(rgb: 0x7fa082).cgColor]",
+            (patch.AVATAR_COLORS, "return UIColor(rgb: 0x4f6e52)", "return UIColor(rgb: 0x368ad1)"),
+            (patch.AVATAR_COLORS, "[UIColor(rgb: 0x5b7a5e), UIColor(rgb: 0x7fa082)]", "[UIColor(rgb: 0x2a9ef1), UIColor(rgb: 0x72d5fd)]"),
+            (patch.LIVE_STREAM_AVATARS, "[UIColor(rgb: 0x5b7a5e).cgColor, UIColor(rgb: 0x7fa082).cgColor]",
              "[UIColor(rgb: 0x7fa082).cgColor, UIColor(rgb: 0x5b7a5e).cgColor]"),          # upside down
-            (patch.NOTIFICATION_AVATARS, "UIColor(rgb: 0x5bcbc4).cgColor", "UIColor(rgb: 0x00fcfd).cgColor"),
+            (patch.LIVE_STREAM_AVATARS, "UIColor(rgb: 0x5bcbc4).cgColor", "UIColor(rgb: 0x00fcfd).cgColor"),
             (patch.PEER_NAME_COLORS, "5: Colors(main: UIColor(rgb: 0x4f6e52))", "5: Colors(main: UIColor(rgb: 0x368ad1))"),
             (patch.PEER_NAME_COLORS, "                5: Colors(main: UIColor(rgb: 0x9dbb9f))\n", ""),
             (patch.PEER_COLOR_UPDATES, "0x1f8a80, // pluma: teal", "0x309eba,"),
@@ -1441,13 +1450,13 @@ DAMAGE = (
      "        case .compressedVeryLow:\n            return 1\n"),
     (patch.VIDEO_PRESETS, "<= 400.0 ? 1000 : 1200\n", "<= 400.0 ? 1000 : 1500\n"),
     (patch.ROUND_VIDEO_RECORDER, "AVVideoAverageBitRateKey: 1000 * 1000,", "AVVideoAverageBitRateKey: 1500 * 1000,"),
-    (patch.ROUND_VIDEO_RECORDER_NEO, "audioSettings[AVSampleRateKey] = streamDescription.pointee.mSampleRate\n",
+    (patch.ROUND_VIDEO_RECORDER_NEO, "audioSettings[AVSampleRateKey] = format.sampleRate\n",
      "audioSettings[AVSampleRateKey] = 48000.0\n"),
     (patch.GIF_CONVERTER, "AVVideoAverageBitRateKey: @(500000),", "AVVideoAverageBitRateKey: @(750000),"),
     (patch.VIDEO_FETCH, "            qualityPreset = defaultPreset\n", "            qualityPreset = .compressedMedium\n"),
     (patch.CHAT_EDITOR_VIDEO, "mediaEditor.setVideoTrimRange(start ..< end, apply: apply)\n", "mediaEditor.setVideoTrimRange(start ..< end, apply: true)\n"),
-    (patch.SERIALIZATION, "        return 233\n", "        return 234\n"),
-    (patch.VERSIONS, '"app": "13.2"', '"app": "13.2.1"'),
+    (patch.SERIALIZATION, "        return 236\n", "        return 237\n"),
+    (patch.VERSIONS, '"app": "13.5"', '"app": "13.2.1"'),
     (patch.VERSIONS, '"xcode": "27.1"', '"xcode": "27.2"'),
     (patch.VERSIONS, '"bazel": "9.2.0:', '"bazel": "9.3.0:'),
     (MAKE, "elif configuration == 'debug_sim_arm64':", "elif configuration == 'debug_sim':"),
@@ -1482,10 +1491,10 @@ DAMAGE = (
      "                unfilteredConnections = connections.alternatives\n"),
     (patch.BAZELRC, "build --action_env=ZERO_AR_DATE=1\n", "build --action_env=ZERO_AR_DATE=1\ntry-import %workspace%/user.bazelrc\n"),
     # The engine of a build and the sections the server does not turn on.
-    (patch.NETWORK_ENGINE, "        return NetworkEngineSettings(engine: .mtProtoKit)\n", "        return NetworkEngineSettings(engine: .rust)\n"),
+    (patch.NETWORK_ENGINE, "        return NetworkEngineSettings(engine: .rust)\n", "        return NetworkEngineSettings(engine: .auto)\n"),
     (patch.WALLET_CONFIGURATION, "            isAvailable: false,\n", "            isAvailable: true,\n"),
     (patch.SETTINGS_ITEMS, ".isAvailable {\n            let balanceText", " {\n            let balanceText"),
-    (patch.NEWS_CONFIGURATION, "newsFeedSwitch(appConfiguration: appConfiguration) == true\n", "newsFeedSwitch(appConfiguration: appConfiguration) != false\n"),
+    (patch.NEWS_CONFIGURATION, "    case .disabled, nil:\n        return false\n", "    case .disabled:\n        return false\n"),
     (patch.AGENT_CONFIGURATION, 'data["agent_bot_ids"] as? [Any]', 'data["agent_bots"] as? [Any]'),
     (patch.APP_BUILD, "                <string>tc</string>\n", "                <string>tonconnect</string>\n"),
     (patch.STRINGS, '"SocksProxySetup.QrCode.TgLink" = "tg:// link";', '"SocksProxySetup.QrCode.TgLink" = "tg link";'),
@@ -1593,14 +1602,8 @@ DAMAGE = (
     (patch.DARK_THEME, "itemCheckColors: list.itemCheckColors.withUpdated(fillColor: accentColor, foregroundColor: secondaryBadgeTextColor),",
      "itemCheckColors: list.itemCheckColors.withUpdated(fillColor: accentColor, foregroundColor: badgeTextColor),"),
     # People's identity colours: each table holds Telegram's seven.
-    (patch.AVATAR_NODE, "[UIColor(rgb: 0x4acccd), UIColor(rgb: 0x00fcfd)],", "[UIColor(rgb: 0x4acccd), UIColor(rgb: 0x00fcfe)],"),
-    (patch.NOTIFICATION_AVATARS, "[UIColor(rgb: 0xff516a).cgColor, UIColor(rgb: 0xff885e).cgColor],",
-     "[UIColor(rgb: 0xff516b).cgColor, UIColor(rgb: 0xff885e).cgColor],"),
-    (patch.WIDGET_AVATARS, "[UIColor(rgb: 0x2a9ef1).cgColor, UIColor(rgb: 0x72d5fd).cgColor],",
-     "[UIColor(rgb: 0x2a9ef2).cgColor, UIColor(rgb: 0x72d5fd).cgColor],"),
-    (patch.INTENT_AVATARS, "    [UIColor(rgb: 0xd669ed).cgColor, UIColor(rgb: 0xe0a2f3).cgColor],\n]\n",
-     "    [UIColor(rgb: 0xd669ed).cgColor, UIColor(rgb: 0xe0a2f3).cgColor],\n"
-     "    [UIColor(rgb: 0x8e8e93).cgColor, UIColor(rgb: 0xb1b1b1).cgColor],\n]\n"),
+    (patch.AVATAR_COLORS, "[UIColor(rgb: 0x4acccd), UIColor(rgb: 0x00fcfd)],", "[UIColor(rgb: 0x4acccd), UIColor(rgb: 0x00fcfe)],"),
+    (patch.AVATAR_COLORS, "        return UIColor(rgb: 0x368ad1)\n", "        return UIColor(rgb: 0x368ad2)\n"),
     (patch.LIVE_STREAM_AVATARS, "[UIColor(rgb: 0x4acccd).cgColor, UIColor(rgb: 0x00fcfd).cgColor],",
      "[UIColor(rgb: 0x4acccd).cgColor, UIColor(rgb: 0x00fcfe).cgColor],"),
     (patch.PEER_NAME_COLORS, "5: Colors(main: UIColor(rgb: 0x368ad1)),", "5: Colors(main: UIColor(rgb: 0x3d72ed)),"),
@@ -1647,7 +1650,7 @@ DAMAGE = (
     ("submodules/TelegramUI/Sources/OpenUrl.swift", "telegramMeHosts.contains(host) {\n            handleInternalUrl(parsedUrl.absoluteString)\n",
      "telegramMeHosts.contains(host.lowercased()) {\n            handleInternalUrl(parsedUrl.absoluteString)\n"),
     ("submodules/TelegramUI/Sources/Chat/ChatControllerOpenLinkContextMenu.swift", "import UrlWhitelist\n", ""),
-    ("submodules/ShareController/Sources/ShareController.swift", 'url = "https://t.me/\\(addressName)/\\(message.id.id)"',
+    ("submodules/ShareController/Sources/ExternalShare.swift", 'url = "https://t.me/\\(addressName)/\\(message.id.id)"',
      'url = "https://t.me/\\(addressName)/\\(message.id.id)"; let profile = "https://t.me/\\(addressName)"'),
     ("submodules/PremiumUI/Sources/PremiumGiftCodeScreen.swift", 'link = "https://t.me/giftcode/\\(slug)"',
      'link = "https://t.me/giftcode/\\(slug)/"'),
@@ -1661,6 +1664,16 @@ DAMAGE = (
     (patch.STRINGS, "or [web.telegram.org](web) to get the QR code", "or [web.telegram.org](web) to get a QR code"),
     # The birthday notice of the chat list.
     (patch.CHAT_LIST, "interaction?.openPremiumGift(peers, birthdays)", "interaction?.openPremiumGift(peers, birthdays, nil)"),
+    (patch.CHAT_LIST_V2, "interaction?.openPremiumGift(peers, birthdays)", "interaction?.openPremiumGift(peers, birthdays, nil)"),
+    # Speech on the device by default.
+    (patch.SPEECH_SETTINGS, "self.localTranscriptionPremium ?? false\n", "self.localTranscriptionPremium ?? self.autoDetect\n"),
+    # The engine of a group call; the AI editor's new entries.
+    (patch.GROUP_CALL_ENGINE, "!(debugCustomEngine || appConfigCustomEngine),\n", "!debugCustomEngine,\n"),
+    (patch.CHAT_INPUT_PANEL + "ChatTextInputPanelDictationLive.swift", "card.isEnhanceAvailable = panel.isAIEnabled\n",
+     "card.isEnhanceAvailable = panel.isAIEnabled && !card.isHidden\n"),
+    (patch.SEND_MENU, "textInputPanelNode?.isAIEnabled == true, ", "textInputPanelNode?.isAIEnabled != false, "),
+    # The cleanup of account directories at launch.
+    (patch.ACCOUNT_MANAGER, "        if let record = transaction.getCurrentAuth() {\n", "        if let record = view.currentAuthAccount {\n"),
     (patch.CHAT_LIST_NOTICE, "text = item.strings.ChatList_BirthdaySingleText", "text = item.strings.ChatList_BirthdaySingleGiftText"),
     (patch.CHAT_LIST_PANELS, "ServerProvidedSuggestion.todayBirthdays.id).startStandalone()\n"
      "                parentController.present(UndoOverlayController(",
@@ -1688,13 +1701,13 @@ DAMAGE = (
     (patch.STRINGS, '"Login.EnterCodeSMSTitle" = "Enter Code";\n',
      '"Login.EnterCodeSMSTitle" = "Enter Code";\n"Pluma.Login.SendAgain" = "Send again";\n'),
     # tgcalls: a value of the call engine or the camera that moved.
-    (patch.CALL_ENGINE, "                codec.SetParam(cricket::kCodecParamPTime, 60);\n",
-     "                codec.SetParam(cricket::kCodecParamPTime, 40);\n"),
+    (patch.CALL_ENGINE, "                codec.SetParam(webrtc::kCodecParamPTime, 60);\n",
+     "                codec.SetParam(webrtc::kCodecParamPTime, 40);\n"),
     (patch.CALL_ENGINE, "            _outgoingVideoChannel->setMaxBitrate(1000 * 1024);\n",
      "            _outgoingVideoChannel->setMaxBitrate(1200 * 1024);\n"),
-    (patch.CALL_CAPTURE, "_videoCapturerResolution.second, 25);\n", "_videoCapturerResolution.second, 30);\n"),
+    (patch.CALL_CAPTURE, "_videoCapturerResolution.second, kMaxCaptureFramerate);\n", "_videoCapturerResolution.second, 30);\n"),
     # No AI message editor: each edit.
-    *((rel, old, old.replace(", ", ",  ", 1)) for rel, old, _, _ in patch.NO_AI_EDITOR_EDITS),
+    *((rel, old, old[:-2] + "~" + old[-1]) for rel, old, _, _ in patch.NO_AI_EDITOR_EDITS),
     # No emojify in translation: the toggle's condition, and the flag of the
     # translate request taken from somewhere else.
     (patch.TRANSLATE_CONTENT, "            if isTranslate {\n                displayEmojify = true\n",
@@ -1704,7 +1717,7 @@ DAMAGE = (
     # Transcription: a gate that no longer keeps a view-once message out, a
     # view-once message no longer recognised, the button set before the gate
     # or after it.
-    *((rel, s, s.replace(" && !isViewOnceMessage", "")) for rel, s, _ in patch.TRANSCRIBE_VIEW_ONCE_GATES if "var displayTranscribe" in s),
+    *((rel, s, s.replace("!isViewOnceMessage && ", "")) for rel, s, _ in patch.TRANSCRIBE_VIEW_ONCE_GATES if "var displayTranscribe" in s),
     *((rel, s, s.replace("viewOnceTimeout", "0")) for rel, s, _ in patch.TRANSCRIBE_VIEW_ONCE_GATES if "let isViewOnceMessage" in s),
     (patch.TRANSCRIBE_FILE_NODE, "                var displayTranscribe = false\n                if Namespaces",
      "                var displayTranscribe = isVoice\n                if Namespaces"),
@@ -2107,7 +2120,7 @@ class UpstreamTest(unittest.TestCase):
         self.assertIn('$0.message.hasPrefix("https://pluma.chat/") || $0.message.hasPrefix("pluma.chat/") }', scan)
         self.assertIn('} else if slug.hasPrefix("https://pluma.chat/addlist/") {', tree.read(patch.CHAT_FOLDERS))
         self.assertIn('url = "https://pluma.chat/\\(addressName)/\\(message.id.id)"',
-                      tree.read("submodules/ShareController/Sources/ShareController.swift"))
+                      tree.read("submodules/ShareController/Sources/ExternalShare.swift"))
         self.assertIn('link = "\\(externalLink ? "https://pluma.chat/proxy" : "plm://proxy")?server=',
                       tree.read("submodules/QrCodeUI/Sources/QrCodeScreen.swift"))
         self.assertIn('title: NSAttributedString(string: "pluma.chat/",',
@@ -2145,11 +2158,12 @@ class UpstreamTest(unittest.TestCase):
         # letter avatars of the app and its extensions, the names and, in dark
         # themes, names of their own, which the fallback of the names takes
         # too; the other five are Telegram's.
-        self.assertIn("        [UIColor(rgb: 0x5b7a5e), UIColor(rgb: 0x7fa082)], // pluma: sage\n", avatars)
-        self.assertIn("        [UIColor(rgb: 0x2c9c98), UIColor(rgb: 0x5bcbc4)], // pluma: teal\n", avatars)
-        self.assertIn("        [UIColor(rgb: 0xff516a), UIColor(rgb: 0xff885e)],\n", avatars)
-        for rel in (patch.NOTIFICATION_AVATARS, patch.WIDGET_AVATARS, patch.INTENT_AVATARS, patch.LIVE_STREAM_AVATARS):
-            self.assertIn("    [UIColor(rgb: 0x5b7a5e).cgColor, UIColor(rgb: 0x7fa082).cgColor], // pluma: sage\n", tree.read(rel))
+        letters = tree.read(patch.AVATAR_COLORS)
+        self.assertIn("    [UIColor(rgb: 0x5b7a5e), UIColor(rgb: 0x7fa082)], // pluma: sage\n", letters)
+        self.assertIn("    [UIColor(rgb: 0x2c9c98), UIColor(rgb: 0x5bcbc4)], // pluma: teal\n", letters)
+        self.assertIn("    [UIColor(rgb: 0xff516a), UIColor(rgb: 0xff885e)],\n", letters)
+        self.assertIn("    [UIColor(rgb: 0x5b7a5e).cgColor, UIColor(rgb: 0x7fa082).cgColor], // pluma: sage\n",
+                      tree.read(patch.LIVE_STREAM_AVATARS))
         names = tree.read(patch.PEER_NAME_COLORS)
         self.assertIn("            5: Colors(main: UIColor(rgb: 0x4f6e52)), // pluma: sage\n", names)
         self.assertIn("            3: Colors(main: UIColor(rgb: 0x40a920)),\n", names)
@@ -2289,8 +2303,8 @@ class UpstreamTest(unittest.TestCase):
         self.assertIn("    int videoMaxBitrateBps = 1000 * 1024;\n", engine)
         self.assertEqual(engine.count("_plumaParameters.audioPacketMs\n"), 1)
         self.assertEqual(engine.count("_plumaParameters.audioJitterMinDelayMs\n"), 1)
-        self.assertIn("    int _adaptationFramerate = 25;", tree.read(patch.CALL_CAPTURE_HEADER))
-        self.assertEqual(tree.read(patch.CALL_CAPTURE).count(", _adaptationFramerate);\n"), 2)
+        self.assertIn("    int _adaptationFramerate = 0;", tree.read(patch.CALL_CAPTURE_HEADER))
+        self.assertEqual(tree.read(patch.CALL_CAPTURE).count(", _adaptationFramerate != 0 ? _adaptationFramerate : kMaxCaptureFramerate);\n"), 2)
         # CDN downloads on MtProtoKit: the redirect flag and the fallbacks
         # without the engine check; the engine's flow control keeps it.
         fetch = tree.read(patch.FETCH_V2)
@@ -2336,6 +2350,30 @@ class UpstreamTest(unittest.TestCase):
         with self.assertRaises(patch.PatchError):
             self.run_patch()
 
+    def test_core(self):
+        # The shared modules alone: the files of the whole patch, and no other
+        # file of the checkout.
+        tree, c = self.run_patch()
+        core = {rel: (self.root / rel).read_bytes() for rel in self.written if rel.startswith(patch.CORE_DIRS)}
+        self.assertGreater(len(core), 40)
+        self.tearDown()
+        with tempfile.TemporaryDirectory() as d:
+            # tgcalls beside the checkout, as in the macOS app's repository.
+            tgcalls = pathlib.Path(d)
+            for rel in self.files:
+                if rel.startswith(patch.TGCALLS + "/"):
+                    p = tgcalls / rel[len(patch.TGCALLS) + 1:]
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(self.files[rel])
+            self.written |= set(core)
+            patch.patch_core(patch.CoreTree(self.root, tgcalls), c)
+            for rel, data in core.items():
+                p = tgcalls / rel[len(patch.TGCALLS) + 1:] if rel.startswith(patch.TGCALLS + "/") else self.root / rel
+                self.assertEqual(p.read_bytes(), data, rel)
+        for rel, data in self.files.items():
+            if rel not in core:
+                self.assertEqual((self.root / rel).read_bytes(), data, rel)
+
     def test_damaged_images(self):
         # A changed or missing upstream image stops the patch too.
         for rel in ("Telegram/Telegram-iOS/BlueIcon.alticon/BlueIcon@3x.png", "Telegram/Telegram-iOS/Resources/PlaneLogo.tgs",
@@ -2371,7 +2409,7 @@ class UpstreamTest(unittest.TestCase):
         # (in a new file too), a list of the app's hosts without pluma.chat, a
         # subdomain of pluma.chat read as a username, a page of the site read
         # as the app's link, a text with a t.me link.
-        share = "submodules/ShareController/Sources/ShareController.swift"
+        share = "submodules/ShareController/Sources/ExternalShare.swift"
         sample = "submodules/TelegramUI/Sources/ShareProfileLink.swift"
         for rel, old, new in (
             (sample, None, 'let link = "https://t.me/\\(addressName)"\n'),
@@ -2466,7 +2504,7 @@ class UpstreamTest(unittest.TestCase):
         strings = tree.read(patch.STRINGS)
         self.assertIn('"Bot.GenericBotStatus" = "bot";\n"Bot.GenericSupportStatus" = "service account";\n', strings)
         self.assertNotIn('= "support";', strings)
-        self.assertEqual(sum(tree.read(rel).count("strings.Bot_GenericSupportStatus") for rel, _ in patch.SERVICE_ACCOUNT_SITES), 5)
+        self.assertEqual(sum(tree.read(rel).count("strings.Bot_GenericSupportStatus") for rel, _ in patch.SERVICE_ACCOUNT_SITES), 6)
         contact = tree.read(patch.CONTACTS_ITEM)
         bot = contact.index("strings.Bot_GenericBotStatus, font: statusFont")
         support = contact.index("user.flags.contains(.isSupport) {\n")
@@ -2546,7 +2584,7 @@ class UpstreamTest(unittest.TestCase):
             expected[rel] = text[:start] + block + text[end:]
         for rel, text in expected.items():
             self.assertEqual(tree.read(rel), text, rel)
-        self.assertEqual(len(expected), 20)
+        self.assertEqual(len(expected), 22)
         for rel, *_ in patch.RECORDING_STARTS:
             self.assertIsNone(patch.RECORDING_START.search(tree.read(rel)), rel)
             self.assertIsNotNone(patch.RECORDING_START.search(before[rel]), rel)
@@ -2569,7 +2607,9 @@ class UpstreamTest(unittest.TestCase):
         self.assertLess(schedule, call.index("PresentationGroupCallImpl.plumaMakeE2EContext(accountContext: self.accountContext"))
         # The screen goes out of the app's engine only, with no branch left
         # that could never run (a warning, an error under -warnings-as-errors).
-        self.assertEqual(call.count("ScreencastInProcessIPCContext(basePath:"), 1)
+        # The in-app capture of iOS 27 and the frames of the extension.
+        self.assertEqual(call.count("ScreencastInProcessIPCContext(source:"), 2)
+        self.assertEqual(call.count("isConference: self.isConference, e2eContext: self.e2eContext)\n"), 2)
         self.assertNotIn("ScreencastEmbeddedIPCContext(", call)
         self.assertNotIn("useIPCContext", call)
         # A reason to rejoin rejoins: 3 in 5 minutes, after 0, 2 and 5 s and
@@ -3067,9 +3107,12 @@ class CallParametersTest(unittest.TestCase):
             patch.patch_call_parameters(tree)
             patch.verify_call_parameters(tree)
             engine = tree.read(patch.CALL_ENGINE)
-            self.assertIn("codec.SetParam(cricket::kCodecParamPTime, audioPacketMs);\n", engine)
+            self.assertIn("codec.SetParam(webrtc::kCodecParamPTime, audioPacketMs);\n", engine)
             self.assertIn("audio_jitter_buffer_min_delay_ms = jitterBufferMinDelayMs;\n", engine)
-            self.assertIn("builder.SetCapturePostProcessing(std::make_unique<PlumaNoiseSuppressor>());\n", engine)
+            self.assertIn("audioProcessingBuilder.SetCapturePostProcessing(std::make_unique<PlumaNoiseSuppressor>());\n", engine)
+            # Opus' range goes after the engine's own trials.
+            self.assertLess(engine.index("DeprecatedGlobalFieldTrials::Set(fieldTrials);\n"),
+                            engine.index("DeprecatedGlobalFieldTrials::Set(plumaFieldTrials(fieldTrials, _plumaParameters));\n"))
             self.assertIn("callConfig.bitrate_config.start_bitrate_bps = _plumaParameters.startBitrateBps;\n", engine)
             self.assertIn("videoCaptureImpl->setAdaptationFramerate(_plumaParameters.videoFps);\n", engine)
             # A second run is refused: nothing is left to edit.
@@ -3105,7 +3148,7 @@ class CallParametersTest(unittest.TestCase):
         # stops the patch.
         for rel, literal in ((patch.CALL_ENGINE, "kCodecParamPTime, 60)"), (patch.CALL_ENGINE, "setMaxBitrate(32 * 1024)"),
                              (patch.CALL_ENGINE, "setMaxBitrate(1000 * 1024)"),
-                             (patch.CALL_ENGINE, "audio_jitter_buffer_min_delay_ms = 50;"), (patch.CALL_CAPTURE, ", 25);")):
+                             (patch.CALL_ENGINE, "audio_jitter_buffer_min_delay_ms = 50;"), (patch.CALL_CAPTURE, ", kMaxCaptureFramerate);")):
             with self.subTest(literal=literal), tempfile.TemporaryDirectory() as d:
                 tree = self.tree(pathlib.Path(d))
                 patch.patch_call_parameters(tree)
@@ -3536,7 +3579,7 @@ class LoginCodesTest(unittest.TestCase):
         self.assertIn("        scrollNode.view.contentSize = textSize\n", fit)
         # Under the code, room for the error line, not Fragment's 104 pt.
         self.assertIn("let codeSpacingAfter = self.isTelegramCodeScreen ? AuthorizationLayoutItemSpacing(weight: 30.0, maxValue: 30.0) : "
-                      "AuthorizationLayoutItemSpacing(weight: canReset || pendingDate != nil ? 0.0 : 104.0, maxValue: canReset ? 0.0 : 104.0)\n", node)
+                      "AuthorizationLayoutItemSpacing(weight: canReset || pendingDate != nil ? 0.0 : 104.0, maxValue: canReset || pendingDate != nil ? 0.0 : 104.0)\n", node)
         self.assertIn("spacingAfter: codeSpacingAfter))\n", node)
         self.assertIn("self.currentOptionActivateAreaNode.frame = self.currentOptionNode.supernode === self.currentOptionScrollNode ? "
                       "self.currentOptionScrollNode.frame : self.currentOptionNode.frame\n", node)
@@ -3602,9 +3645,14 @@ class NoAiEditorTest(unittest.TestCase):
         (root / "Telegram").mkdir(exist_ok=True)
         (root / "Telegram/BUILD").write_text("")
         (root / "versions.json").write_text("{}")
-        files = {patch.NO_AI_EDITOR_GUARDS[3][0]: "isAIButtonVisible = true\n"}
+        files = {}
         for rel, old, _, count in edits:
             files[rel] = files.get(rel, "") + (old + "x\n") * count
+        for rel, s, count in patch.NO_AI_EDITOR_GUARDS:
+            left = files.get(rel, "")
+            for r, old, new, _ in edits:
+                left = left.replace(old, new) if r == rel else left
+            files[rel] = files.get(rel, "") + (s + "\n") * (count - left.count(s))
         for rel, text in files.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(text, encoding="utf-8")
@@ -3657,13 +3705,16 @@ class NoAiEditorTest(unittest.TestCase):
                     patch.verify_no_ai_editor(tree)
 
     def test_chat_field_keeps_expand(self):
-        # The chat field stays AI-enabled for its expand button; only the AI
-        # button's condition is false.
+        # The chat field stays AI-enabled for its expand button; what offers
+        # the model asks another property, which is false.
         with tempfile.TemporaryDirectory() as d:
             tree = self.tree(pathlib.Path(d))
             patch.patch_no_ai_editor(tree)
             rel = patch.NO_AI_EDITOR_EDITS[0][0]
-            self.assertIn("        if false && self.isAIEnabled, inputHasNonWhitespaceText,", tree.read(rel))
+            text = tree.read(rel)
+            self.assertIn("    public var isAIEnabled: Bool = false\n", text)
+            self.assertIn("    public var offersAIEditor: Bool {\n        return false\n    }\n", text)
+            self.assertIn("        if self.offersAIEditor, inputHasNonWhitespaceText,", text)
 
 
 class TranslateEmojifyTest(unittest.TestCase):
@@ -3808,7 +3859,7 @@ class ServiceAccountTest(unittest.TestCase):
             ({"row": "if user.flags.contains(.isSupport) {}\n" + patch.SERVICE_ACCOUNT_PEER_OLD}, None),
             # A place lost its line or shows it once more.
             ({}, ""),
-            ({}, self.LINE * 2),
+            ({}, self.LINE * 3),
         )
         for i, (over, site) in enumerate(cases):
             with self.subTest(case=i), tempfile.TemporaryDirectory() as d:
