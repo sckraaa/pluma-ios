@@ -8552,17 +8552,31 @@ private func cdnHttpsCheckResponse(_ response: URLResponse, range: Range<Int64>,
         return .outcome(.rejected("\(response.statusCode)"))
     }
     let expected = "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(fileSize)"
-    guard let contentRange = response.value(forHTTPHeaderField: "Content-Range"), contentRange == expected else {
+    guard let contentRange = cdnHttpsHeader(response, "Content-Range"), contentRange == expected else {
         return .outcome(.rejected("206 for another range"))
     }
-    if let coding = response.value(forHTTPHeaderField: "Content-Encoding"), coding.lowercased() != "identity" {
+    if let coding = cdnHttpsHeader(response, "Content-Encoding"), coding.lowercased() != "identity" {
         return .outcome(.rejected("206 with content coding"))
     }
     let length = range.upperBound - range.lowerBound
-    if let contentLength = response.value(forHTTPHeaderField: "Content-Length"), contentLength != "\(length)" {
+    if let contentLength = cdnHttpsHeader(response, "Content-Length"), contentLength != "\(length)" {
         return .outcome(.rejected("206 of another length"))
     }
     return .accepted(length)
+}
+
+// A header of the response, its name in any case. value(forHTTPHeaderField:) is macOS 10.15 and later; the macOS app
+// shares this core and runs from 10.13.
+private func cdnHttpsHeader(_ response: HTTPURLResponse, _ name: String) -> String? {
+    if #available(iOS 13.0, macOS 10.15, *) {
+        return response.value(forHTTPHeaderField: name)
+    }
+    for (key, value) in response.allHeaderFields {
+        if let key = key as? String, key.caseInsensitiveCompare(name) == .orderedSame {
+            return value as? String
+        }
+    }
+    return nil
 }
 
 private let cdnHttpsTlsErrors: Set<URLError.Code> = [
@@ -8677,7 +8691,10 @@ private final class CdnHttpsTasks: NSObject, URLSessionDataDelegate {
         guard let entry = self.entry(task) else {
             return
         }
-        entry.isCellular = metrics.transactionMetrics.last?.isCellular ?? false
+        // isCellular is macOS 10.15 and later: before, the bytes count as Wi-Fi.
+        if #available(iOS 13.0, macOS 10.15, *) {
+            entry.isCellular = metrics.transactionMetrics.last?.isCellular ?? false
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
