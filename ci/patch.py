@@ -12740,7 +12740,8 @@ final class PlumaPaths: @unchecked Sendable {
     private static let configurationInterval: Double = 2.0 * 60.0
 
     private let queue = DispatchQueue(label: "org.telegram.PlumaPaths")
-    private var monitor: NWPathMonitor?
+    // An NWPathMonitor (macOS 10.14 and later; the macOS app runs from 10.13).
+    private var monitor: AnyObject?
     private var observers: [NSObjectProtocol] = []
     private var fingerprint: String?
     private var lastChange: Double = 0.0
@@ -12757,12 +12758,20 @@ final class PlumaPaths: @unchecked Sendable {
             guard let self = self, self.monitor == nil else {
                 return
             }
-            let monitor = NWPathMonitor()
-            monitor.pathUpdateHandler = { [weak self] path in
-                self?.update(path: path)
+            if #available(iOS 12.0, macOS 10.14, *) {
+                let monitor = NWPathMonitor()
+                monitor.pathUpdateHandler = { [weak self] path in
+                    self?.update(path: path)
+                }
+                monitor.start(queue: self.queue)
+                self.monitor = monitor
+            } else {
+                // No NWPathMonitor before macOS 10.14: the paths are remembered as of one network.
+                let fingerprint = plumaNetworkFingerprint(kind: "other", interface: "", gateways: [])
+                MTContext.setPathNetworkFingerprint(fingerprint, constrained: false)
+                self.fingerprint = fingerprint
+                self.monitor = NSNull()
             }
-            monitor.start(queue: self.queue)
-            self.monitor = monitor
             #if os(iOS)
             let center = NotificationCenter.default
             self.observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil, using: { _ in
@@ -12777,6 +12786,7 @@ final class PlumaPaths: @unchecked Sendable {
         }
     }
 
+    @available(iOS 12.0, macOS 10.14, *)
     private func update(path: NWPath) {
         // Without a network the last one stays: it comes back as it was, or as another.
         guard path.status == .satisfied else {
