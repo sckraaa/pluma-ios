@@ -8552,17 +8552,31 @@ private func cdnHttpsCheckResponse(_ response: URLResponse, range: Range<Int64>,
         return .outcome(.rejected("\(response.statusCode)"))
     }
     let expected = "bytes \(range.lowerBound)-\(range.upperBound - 1)/\(fileSize)"
-    guard let contentRange = response.value(forHTTPHeaderField: "Content-Range"), contentRange == expected else {
+    guard let contentRange = cdnHttpsHeader(response, "Content-Range"), contentRange == expected else {
         return .outcome(.rejected("206 for another range"))
     }
-    if let coding = response.value(forHTTPHeaderField: "Content-Encoding"), coding.lowercased() != "identity" {
+    if let coding = cdnHttpsHeader(response, "Content-Encoding"), coding.lowercased() != "identity" {
         return .outcome(.rejected("206 with content coding"))
     }
     let length = range.upperBound - range.lowerBound
-    if let contentLength = response.value(forHTTPHeaderField: "Content-Length"), contentLength != "\(length)" {
+    if let contentLength = cdnHttpsHeader(response, "Content-Length"), contentLength != "\(length)" {
         return .outcome(.rejected("206 of another length"))
     }
     return .accepted(length)
+}
+
+// A header of the response, its name in any case. value(forHTTPHeaderField:) is macOS 10.15 and later; the macOS app
+// shares this core and runs from 10.13.
+private func cdnHttpsHeader(_ response: HTTPURLResponse, _ name: String) -> String? {
+    if #available(iOS 13.0, macOS 10.15, *) {
+        return response.value(forHTTPHeaderField: name)
+    }
+    for (key, value) in response.allHeaderFields {
+        if let key = key as? String, key.caseInsensitiveCompare(name) == .orderedSame {
+            return value as? String
+        }
+    }
+    return nil
 }
 
 private let cdnHttpsTlsErrors: Set<URLError.Code> = [
@@ -8677,7 +8691,10 @@ private final class CdnHttpsTasks: NSObject, URLSessionDataDelegate {
         guard let entry = self.entry(task) else {
             return
         }
-        entry.isCellular = metrics.transactionMetrics.last?.isCellular ?? false
+        // isCellular is macOS 10.15 and later: before, the bytes count as Wi-Fi.
+        if #available(iOS 13.0, macOS 10.15, *) {
+            entry.isCellular = metrics.transactionMetrics.last?.isCellular ?? false
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
@@ -12740,7 +12757,8 @@ final class PlumaPaths: @unchecked Sendable {
     private static let configurationInterval: Double = 2.0 * 60.0
 
     private let queue = DispatchQueue(label: "org.telegram.PlumaPaths")
-    private var monitor: NWPathMonitor?
+    // An NWPathMonitor (macOS 10.14 and later; the macOS app runs from 10.13).
+    private var monitor: AnyObject?
     private var observers: [NSObjectProtocol] = []
     private var fingerprint: String?
     private var lastChange: Double = 0.0
@@ -12757,12 +12775,20 @@ final class PlumaPaths: @unchecked Sendable {
             guard let self = self, self.monitor == nil else {
                 return
             }
-            let monitor = NWPathMonitor()
-            monitor.pathUpdateHandler = { [weak self] path in
-                self?.update(path: path)
+            if #available(iOS 12.0, macOS 10.14, *) {
+                let monitor = NWPathMonitor()
+                monitor.pathUpdateHandler = { [weak self] path in
+                    self?.update(path: path)
+                }
+                monitor.start(queue: self.queue)
+                self.monitor = monitor
+            } else {
+                // No NWPathMonitor before macOS 10.14: the paths are remembered as of one network.
+                let fingerprint = plumaNetworkFingerprint(kind: "other", interface: "", gateways: [])
+                MTContext.setPathNetworkFingerprint(fingerprint, constrained: false)
+                self.fingerprint = fingerprint
+                self.monitor = NSNull()
             }
-            monitor.start(queue: self.queue)
-            self.monitor = monitor
             #if os(iOS)
             let center = NotificationCenter.default
             self.observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil, using: { _ in
@@ -12777,6 +12803,7 @@ final class PlumaPaths: @unchecked Sendable {
         }
     }
 
+    @available(iOS 12.0, macOS 10.14, *)
     private func update(path: NWPath) {
         // Without a network the last one stays: it comes back as it was, or as another.
         guard path.status == .satisfied else {
