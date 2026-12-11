@@ -3495,13 +3495,16 @@ def video_quality_edits():
     edits.append((ROUND_VIDEO_RECORDER_NEO, "            AVVideoAverageBitRateKey: 1_200_000,\n",
                    "            AVVideoAverageBitRateKey: 2_000_000, // pluma: 1200 kbit/s in Telegram (task 052)\n"))
     # A round video that is not cropped is sent as recorded, so the table's
-    # 96 kbit/s must be set here as well. A low sample rate (a Bluetooth
-    # headset's microphone) keeps upstream's 64: the recording fails if the
-    # writer refuses the settings, and no device has tried 96 at that rate.
+    # 96 kbit/s must be set here as well, for the built-in microphone only.
+    # Any other input keeps upstream's 64: the recording fails if the writer
+    # refuses the settings. A recording through AirPods on iOS 27.2.1 reset
+    # as soon as the camera image came, and not without them (13.5 build 114,
+    # 2026-12-11); with a headset the writer now gets upstream's settings.
     edits.append((ROUND_VIDEO_RECORDER_NEO, "                audioSettings[AVSampleRateKey] = format.sampleRate\n",
                    "                audioSettings[AVSampleRateKey] = format.sampleRate\n"
-                   "                if format.sampleRate >= 44100.0 {\n"
-                   "                    audioSettings[AVEncoderBitRateKey] = 96_000 // pluma: 64 kbit/s in Telegram (task 052)\n"
+                   "                let inputs = AVAudioSession.sharedInstance().currentRoute.inputs\n"
+                   "                if format.sampleRate >= 44100.0 && !inputs.isEmpty && inputs.allSatisfy({ $0.portType == .builtInMic }) {\n"
+                   "                    audioSettings[AVEncoderBitRateKey] = 96_000 // pluma: 64 kbit/s in Telegram (task 052), built-in microphone only\n"
                    "                }\n"))
     edits.append((GIF_CONVERTER, "              AVVideoAverageBitRateKey: @(500000),\n",
                    "              AVVideoAverageBitRateKey: @(1000000), // pluma: 500000 in Telegram (task 052)\n"))

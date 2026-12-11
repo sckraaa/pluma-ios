@@ -2258,6 +2258,8 @@ class UpstreamTest(unittest.TestCase):
         self.assertIn("AVVideoAverageBitRateKey: 2000 * 1000,", tree.read(patch.ROUND_VIDEO_RECORDER))
         self.assertIn("AVVideoAverageBitRateKey: 2_000_000,", tree.read(patch.ROUND_VIDEO_RECORDER_NEO))
         self.assertIn("audioSettings[AVEncoderBitRateKey] = 96_000", tree.read(patch.ROUND_VIDEO_RECORDER_NEO))
+        # Through a headset the writer gets Telegram's settings.
+        self.assertIn("inputs.allSatisfy({ $0.portType == .builtInMic })", tree.read(patch.ROUND_VIDEO_RECORDER_NEO))
         self.assertIn("AVVideoAverageBitRateKey: @(1000000),", tree.read(patch.GIF_CONVERTER))
         self.assertIn(patch.VIDEO_DEFAULT_PRESET, tree.read(patch.VIDEO_FETCH))
         # A trim in the gallery is saved when the handle is let go.
