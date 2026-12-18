@@ -1824,6 +1824,7 @@ def patch(tree, c):
     premium_for_everyone(tree)
     patch_business(tree)
     patch_speech_default(tree)
+    patch_speech_language(tree)
     patch_no_ai_editor(tree)
     patch_translate_emojify(tree)
     patch_app_update(tree)
@@ -5260,6 +5261,7 @@ def verify(tree, c):
     verify_business(tree)
     verify_transcribe_view_once(tree)
     verify_speech_default(tree)
+    verify_speech_language(tree)
     verify_no_ai_editor(tree)
     verify_translate_emojify(tree)
     verify_app_update(tree)
@@ -5474,6 +5476,128 @@ def verify_speech_default(tree):
     text = tree.read(SPEECH_SETTINGS)
     if text.count(SPEECH_DEFAULT) != 1 or "localTranscriptionPremium ?? false" in text:
         raise PatchError(f"{SPEECH_SETTINGS}: voice messages are not transcribed on the device by default")
+
+
+# --- The language of a recorded message (task 127, ADR 0077) -------------------
+# Upstream chooses the language of a voice message or a round video by tinylid
+# alone: 60 % after half a second of speech downloads any language's model, and
+# without a verdict the first model on the device is used; one mistake and
+# Russian messages are written in Arabic. Here the app knows the person's
+# languages, Russian first: without a verdict the message is read in Russian;
+# another language needs a verdict as sure as a live dictation's for the speech
+# heard (SpeechVerdict.bar), never under 60 %; else the person's languages are
+# compared. The Russian model, tinylid and the VAD are downloaded ahead by the
+# rule of the updates: on Wi-Fi with auto-download on.
+DICTATION_ENGINE = "submodules/TelegramUI/Components/Chat/ChatInputDictationEngine/Sources/"
+DICTATION_UI = "submodules/TelegramUI/Components/Chat/ChatInputDictation/Sources/"
+SPEECH_LANGUAGE_EDITS = (
+    (DICTATION_ENGINE + "MessageTranscriber.swift",
+     "        guard verdict.probability >= sureBar else {\n",
+     "        // pluma: a language that isn't the person's needs a surer verdict; else theirs are compared.\n"
+     "        if !routing.candidates.isEmpty {\n"
+     "            let isOther = SpeechVerdict.catchAll.contains(verdict.language)\n"
+     "            let isForeign = !isOther && !routing.candidates.contains(verdict.language)\n"
+     "            let bar = isForeign ? max(sureBar, SpeechVerdict.bar(speechSeconds: speechSeconds) ?? .infinity) : sureBar\n"
+     "            if verdict.probability < bar {\n"
+     "                let route = routing.routeAmong(scores.filter { routing.candidates.contains($0.key) }, current: nil) ?? routing.startingRoute()\n"
+     "                return Route(route: route, server: route == nil ? .noModel : nil)\n"
+     "            }\n"
+     "        }\n"
+     "        guard verdict.probability >= sureBar else {\n"),
+    (DICTATION_ENGINE + "MessageTranscriber.swift",
+     "    public static func routing(packs: [TinyASRPack], downloaded: Set<TinyASRPack>, qualities: [TinyASRPack: [String: Int]] = [:], fileLanguages: [TinyASRPack: [String]] = [:]) -> SpeechRouting {\n"
+     "        return SpeechRouting(packs: packs, downloaded: downloaded, candidates: [], systemLanguages: [],",
+     "    /// pluma: `candidates` are the person's languages, the first one for a message without a verdict; none: as upstream.\n"
+     "    public static func routing(packs: [TinyASRPack], downloaded: Set<TinyASRPack>, candidates: [String] = [], qualities: [TinyASRPack: [String: Int]] = [:], fileLanguages: [TinyASRPack: [String]] = [:]) -> SpeechRouting {\n"
+     "        return SpeechRouting(packs: packs, downloaded: downloaded, candidates: candidates, systemLanguages: [],"),
+    (DICTATION_UI + "ChatInputDictationMessageTranscriber.swift",
+     "downloaded: Set(packRecords.filter { library.localURL(for: $0) != nil }.compactMap(\\.pack)), qualities:",
+     "downloaded: Set(packRecords.filter { library.localURL(for: $0) != nil }.compactMap(\\.pack)), candidates: ChatInputDictationModels.personLanguages(context: context), qualities:"),
+    (DICTATION_UI + "ChatInputDictationMessageTranscriber.swift",
+     "public extension ChatInputDictationModels {\n",
+     "public extension ChatInputDictationModels {\n"
+     "    /// pluma: the languages a recorded message is likely in: Russian, then the app's, the system's, the keyboards' and\n"
+     "    /// the ones checked in Speech to Text. Main queue.\n"
+     "    internal static func personLanguages(context: AccountContext) -> [String] {\n"
+     "        var identifiers = [SpeechModelLibrary.homeLanguage, context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode]\n"
+     "        identifiers += Locale.preferredLanguages\n"
+     "        identifiers += UITextInputMode.activeInputModes.compactMap { $0.primaryLanguage }\n"
+     "        identifiers += ChatInputDictationModels.speechSettings.enabledLanguages\n"
+     "        var seen = Set<String>()\n"
+     "        return identifiers.map { DictationLanguageLabel.label(forIdentifier: $0) }.filter { !$0.isEmpty && seen.insert($0).inserted }\n"
+     "    }\n"
+     "\n"),
+    (DICTATION_UI + "ChatInputDictationMessageTranscriber.swift",
+     "import AccountContext\n",
+     "import AccountContext\n"
+     "import TelegramPresentationData\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "    private let maxFailedUpdates = 2\n",
+     "    private let maxFailedUpdates = 2\n"
+     "    /// pluma: the language of Pluma's people: first among a recorded message's, its model downloaded ahead.\n"
+     "    public static let homeLanguage = \"ru\"\n"
+     "    /// pluma: files the person paused: not downloaded ahead this launch, unless one is needed.\n"
+     "    private var pausedAhead: Set<Int64> = []\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "        var fileLanguages: [String: [String]]?\n"
+     "    }\n",
+     "        var fileLanguages: [String: [String]]?\n"
+     "        /// pluma: the person deleted the models: none is downloaded ahead until one is needed.\n"
+     "        var aheadDeclined: Bool?\n"
+     "    }\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "            self.manifest = Manifest()\n"
+     "            self.badCopies = [:]\n",
+     "            self.manifest = Manifest()\n"
+     "            self.manifest.aheadDeclined = true // pluma\n"
+     "            self.pausedAhead = []\n"
+     "            self.badCopies = [:]\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "            let liveness = SpeechModelRequestLiveness()\n",
+     "            // pluma: models are wanted again.\n"
+     "            if !awaited.isEmpty {\n"
+     "                self.pausedAhead.subtract(awaited.map(\\.documentId))\n"
+     "                if self.manifest.aheadDeclined == true {\n"
+     "                    self.manifest.aheadDeclined = nil\n"
+     "                    self.saveManifest()\n"
+     "                }\n"
+     "            }\n"
+     "            let liveness = SpeechModelRequestLiveness()\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "                    self.log?(\"models: \\(download.record.fileName) paused\")\n",
+     "                    self.log?(\"models: \\(download.record.fileName) paused\")\n"
+     "                    self.pausedAhead.insert(download.record.documentId) // pluma\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "                    continue\n"
+     "                }\n"
+     "                self.startDownload(record, keep: true)\n"
+     "            }\n",
+     "                    continue\n"
+     "                }\n"
+     "                self.startDownload(record, keep: true)\n"
+     "            }\n"
+     "            // pluma: Russian with the VAD, and tinylid, before anyone asks for them.\n"
+     "            guard allowed, DictationDeviceCapability.supportsTinyASR, self.manifest.aheadDeclined != true else {\n"
+     "                return\n"
+     "            }\n"
+     "            let ahead = [catalog.languageIdentifier, catalog.voiceActivity, catalog.pack(for: SpeechModelLibrary.homeLanguage)].compactMap { $0 }\n"
+     "            for record in ahead where self.ownFile(record) == nil && self.servingFile(record) == nil && !self.pausedAhead.contains(record.documentId) && (self.failedUpdates[record.documentId] ?? 0) < self.maxFailedUpdates {\n"
+     "                self.startDownload(record, keep: true)\n"
+     "            }\n"),
+)
+UPSTREAM_PATHS += tuple(sorted({rel for rel, _, _ in SPEECH_LANGUAGE_EDITS} - set(UPSTREAM_PATHS)))
+
+
+def patch_speech_language(tree):
+    for rel, old, new in SPEECH_LANGUAGE_EDITS:
+        tree.replace(rel, old, new)
+
+
+def verify_speech_language(tree):
+    for rel, _, new in SPEECH_LANGUAGE_EDITS:
+        if tree.read(rel).count(new) != 1:
+            line = next((x for x in new.splitlines() if "pluma" in x), new.splitlines()[0])
+            raise PatchError(f"{rel}: the language of recorded messages, {line.strip()!r}, is not there")
 
 
 def verify_transcribe_view_once(tree):
