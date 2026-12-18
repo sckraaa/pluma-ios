@@ -1667,6 +1667,10 @@ DAMAGE = (
     (patch.CHAT_LIST_V2, "interaction?.openPremiumGift(peers, birthdays)", "interaction?.openPremiumGift(peers, birthdays, nil)"),
     # Speech on the device by default.
     (patch.SPEECH_SETTINGS, "self.localTranscriptionPremium ?? false\n", "self.localTranscriptionPremium ?? self.autoDetect\n"),
+    # The language of a recorded message.
+    (patch.DICTATION_ENGINE + "MessageTranscriber.swift", "guard verdict.probability >= sureBar else {", "guard verdict.isSure else {"),
+    (patch.DICTATION_ENGINE + "MessageTranscriber.swift", "candidates: [], systemLanguages: [],", "candidates: [], systemLanguages: [\"en\"],"),
+    (patch.DICTATION_ENGINE + "SpeechModelLibrary.swift", "private let maxFailedUpdates = 2\n", "private let maxFailedUpdates = 3\n"),
     # The engine of a group call; the AI editor's new entries.
     (patch.GROUP_CALL_ENGINE, "!(debugCustomEngine || appConfigCustomEngine),\n", "!debugCustomEngine,\n"),
     (patch.CHAT_INPUT_PANEL + "ChatTextInputPanelDictationLive.swift", "card.isEnhanceAvailable = panel.isAIEnabled\n",
