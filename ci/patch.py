@@ -5535,7 +5535,38 @@ SPEECH_LANGUAGE_EDITS = (
      "    private let maxFailedUpdates = 2\n",
      "    private let maxFailedUpdates = 2\n"
      "    /// pluma: the language of Pluma's people: first among a recorded message's, its model downloaded ahead.\n"
-     "    public static let homeLanguage = \"ru\"\n"),
+     "    public static let homeLanguage = \"ru\"\n"
+     "    /// pluma: files the person paused: not downloaded ahead this launch, unless one is needed.\n"
+     "    private var pausedAhead: Set<Int64> = []\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "        var fileLanguages: [String: [String]]?\n"
+     "    }\n",
+     "        var fileLanguages: [String: [String]]?\n"
+     "        /// pluma: the person deleted the models: none is downloaded ahead until one is needed.\n"
+     "        var aheadDeclined: Bool?\n"
+     "    }\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "            self.manifest = Manifest()\n"
+     "            self.badCopies = [:]\n",
+     "            self.manifest = Manifest()\n"
+     "            self.manifest.aheadDeclined = true // pluma\n"
+     "            self.pausedAhead = []\n"
+     "            self.badCopies = [:]\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "            let liveness = SpeechModelRequestLiveness()\n",
+     "            // pluma: models are wanted again.\n"
+     "            if !awaited.isEmpty {\n"
+     "                self.pausedAhead.subtract(awaited.map(\\.documentId))\n"
+     "                if self.manifest.aheadDeclined == true {\n"
+     "                    self.manifest.aheadDeclined = nil\n"
+     "                    self.saveManifest()\n"
+     "                }\n"
+     "            }\n"
+     "            let liveness = SpeechModelRequestLiveness()\n"),
+    (DICTATION_ENGINE + "SpeechModelLibrary.swift",
+     "                    self.log?(\"models: \\(download.record.fileName) paused\")\n",
+     "                    self.log?(\"models: \\(download.record.fileName) paused\")\n"
+     "                    self.pausedAhead.insert(download.record.documentId) // pluma\n"),
     (DICTATION_ENGINE + "SpeechModelLibrary.swift",
      "                    continue\n"
      "                }\n"
@@ -5546,11 +5577,11 @@ SPEECH_LANGUAGE_EDITS = (
      "                self.startDownload(record, keep: true)\n"
      "            }\n"
      "            // pluma: Russian with the VAD, and tinylid, before anyone asks for them.\n"
-     "            guard allowed, DictationDeviceCapability.supportsTinyASR else {\n"
+     "            guard allowed, DictationDeviceCapability.supportsTinyASR, self.manifest.aheadDeclined != true else {\n"
      "                return\n"
      "            }\n"
      "            let ahead = [catalog.languageIdentifier, catalog.voiceActivity, catalog.pack(for: SpeechModelLibrary.homeLanguage)].compactMap { $0 }\n"
-     "            for record in ahead where self.ownFile(record) == nil && self.servingFile(record) == nil && (self.failedUpdates[record.documentId] ?? 0) < self.maxFailedUpdates {\n"
+     "            for record in ahead where self.ownFile(record) == nil && self.servingFile(record) == nil && !self.pausedAhead.contains(record.documentId) && (self.failedUpdates[record.documentId] ?? 0) < self.maxFailedUpdates {\n"
      "                self.startDownload(record, keep: true)\n"
      "            }\n"),
 )
