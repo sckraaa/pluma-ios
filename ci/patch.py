@@ -70,6 +70,9 @@ import re
 import sys
 import textwrap
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import music as music_catalog  # noqa: E402
+
 # The targets of the app, as Make.py names their provisioning profiles
 # (build-system/Make/BuildConfiguration.py): bundle ID suffix, profile name,
 # and the suffix of the secret that holds the profile (README, Signing).
@@ -1840,6 +1843,7 @@ def patch(tree, c):
     patch_cdn_downloads(tree, c)
     patch_edges(tree, c)
     patch_mention_all(tree)
+    patch_music(tree)
 
     # The build configuration of Make.py, with exactly the keys it reads.
     conf = c.build_configuration()
@@ -5279,6 +5283,7 @@ def verify(tree, c):
     verify_edges(tree, c)
     verify_paths(tree, c)
     verify_mention_all(tree)
+    verify_music(tree)
 
     build = tree.read(APP_BUILD)
     if "<string>Telegram</string>" in build or "<string>telegram</string>" in build:
@@ -13764,6 +13769,100 @@ def verify_mention_all(tree):
         if found != count:
             raise PatchError(f"{rel}: {found} occurrences of {s!r}, expected {count}; "
                              "\"@all\" relies on what upstream changed")
+
+
+# --- Music ---------------------------------------------------------------------
+# The Music section (task 128 of the server repository, ADR 0077 section 11).
+# Its sources are files of music/ios: each directory there with a BUILD is a
+# Bazel module of the target of its name, which goes to MUSIC_DIR as it is and
+# becomes a dependency of TelegramUI, beside the modules of News, so that the
+# app's build compiles it (a file of the catalog that does not compile fails
+# the build-sim job of CI). Its texts are keys of music/strings.json, the table
+# of the five clients, which go into the English strings, so that
+# PresentationStrings has them; the server's language pack has the other
+# languages (pkg/langpack own.json and patchkeys.json, ios). ci/music.py keeps
+# any address but Pluma's out of the catalog and the texts.
+MUSIC_DIR = "submodules/TelegramUI/Components/PlumaMusic"
+TELEGRAM_UI_BUILD = "submodules/TelegramUI/BUILD"
+MUSIC_READERS = {".swift": "swift", "BUILD": "starlark"}
+MUSIC_BUNDLED = ("en",)
+MUSIC_DEPS_ANCHOR = '        "//submodules/TelegramUI/Components/News/NewsFeedSupport",\n'
+MUSIC_STRINGS_HEAD = "\n// pluma: the Music section (ADR 0077 of the server).\n"
+UPSTREAM_PATHS += (TELEGRAM_UI_BUILD,)
+
+
+def music_sources():
+    """The catalog and the app's strings, checked (ci/music.py)."""
+    try:
+        return music_catalog.catalog_files("ios", MUSIC_READERS), music_catalog.strings("ios", MUSIC_BUNDLED)
+    except music_catalog.CatalogError as e:
+        raise PatchError(str(e)) from None
+
+
+def music_modules(files):
+    """The modules of the catalog: its directories with a BUILD, whose target
+    has the directory's name. Every file belongs to one."""
+    texts = dict(files)
+    modules = sorted(rel.split("/")[0] for rel in texts if rel.count("/") == 1 and rel.endswith("/BUILD"))
+    for rel in texts:
+        if rel.split("/")[0] not in modules:
+            raise PatchError(f"music/ios/{rel}: outside a module (a directory with a BUILD)")
+    for name in modules:
+        build = texts[f"{name}/BUILD"]
+        if build.count(f'    name = "{name}",\n') != 1 or build.count("    name = ") != 1:
+            raise PatchError(f"music/ios/{name}/BUILD: not one target named {name}")
+    return modules
+
+
+def music_deps(modules):
+    return "".join(f'        "//{MUSIC_DIR}/{name}",\n' for name in modules)
+
+
+def music_strings_entry(key, english):
+    escaped = english.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{key}" = "{escaped}";'
+
+
+def patch_music(tree):
+    files, entries = music_sources()
+    modules = music_modules(files)
+    base = tree.path(MUSIC_DIR)
+    if base.exists() and any(p.is_file() for p in base.rglob("*")):
+        raise PatchError(f"{MUSIC_DIR}: already there; upstream has a directory of that name")
+    for rel, text in files:
+        tree.add_file(f"{MUSIC_DIR}/{rel}", text.encode("utf-8"))
+    tree.replace(TELEGRAM_UI_BUILD, MUSIC_DEPS_ANCHOR, MUSIC_DEPS_ANCHOR + music_deps(modules))
+    for key, _ in entries:
+        tree.expect(STRINGS, f'"{key}" = ', 0)
+    if entries:
+        text = tree.read(STRINGS)
+        tree.write(STRINGS, text + ("" if text.endswith("\n") else "\n") + MUSIC_STRINGS_HEAD
+                   + "".join(music_strings_entry(key, value["en"]) + "\n" for key, value in entries))
+
+
+def verify_music(tree):
+    files, entries = music_sources()
+    modules = music_modules(files)
+    base = tree.path(MUSIC_DIR)
+    present = sorted(p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file()) if base.is_dir() else []
+    if present != [rel for rel, _ in files]:
+        raise PatchError(f"{MUSIC_DIR}: holds {present}, the catalog {[rel for rel, _ in files]}")
+    keys = music_catalog.table_keys()
+    for rel, text in files:
+        found = tree.read(f"{MUSIC_DIR}/{rel}")
+        if found != text:
+            raise PatchError(f"{MUSIC_DIR}/{rel}: not the file of music/ios")
+        try:
+            music_catalog.check_file(f"{MUSIC_DIR}/{rel}", found, music_catalog.reader_of(rel, MUSIC_READERS), keys)
+        except music_catalog.CatalogError as e:
+            raise PatchError(str(e)) from None
+    build = tree.read(TELEGRAM_UI_BUILD)
+    if build.count(MUSIC_DEPS_ANCHOR + music_deps(modules)) != 1 or build.count(f'"//{MUSIC_DIR}/') != len(modules):
+        raise PatchError(f"{TELEGRAM_UI_BUILD}: TelegramUI does not depend on the modules of the Music section once")
+    strings = tree.read(STRINGS)
+    for key, value in entries:
+        if strings.count(f'"{key}" = ') != 1 or music_strings_entry(key, value["en"]) + "\n" not in strings:
+            raise PatchError(f"{STRINGS}: {key} is not there once in English")
 
 
 def main(argv=None):
