@@ -126,6 +126,16 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual((conf["is_internal_build"], conf["is_appstore_build"]), ("false", "true"))
         self.assertIs(conf["enable_icloud"], False)
 
+    def test_music(self):
+        # The repository's setting: declared to the development server only.
+        self.assertEqual(patch.load_env(ROOT / "config/app.env")["PLUMA_MUSIC"], "dev")
+        self.assertEqual(config().music_version, 0)
+        self.assertEqual(config(server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1").music_version, 1)
+        self.assertEqual(config(app={"PLUMA_MUSIC": "release"}).music_version, 1)
+        for value in ("", "1", "off", "Release"):
+            with self.subTest(value=value), self.assertRaisesRegex(patch.PatchError, "PLUMA_MUSIC"):
+                config(app={"PLUMA_MUSIC": value})
+
     def test_dev_server(self):
         dev = patch.load_env(ROOT / "config/dev/server.env")
         c = config(server_ipv4=dev["PLUMA_SERVER_IPV4"], server_port=dev["PLUMA_SERVER_PORT"],
@@ -2379,6 +2389,86 @@ class UpstreamTest(unittest.TestCase):
         for rel, data in self.files.items():
             if rel not in core:
                 self.assertEqual((self.root / rel).read_bytes(), data, rel)
+
+    def test_music_core(self):
+        tree, c = self.run_patch()
+        # Every line of the server's file is in the scheme SwiftTL reads, and
+        # nothing of upstream's left it.
+        _, constructors, functions = patch.music_schema.own()
+        scheme = tree.read(patch.API_SCHEME)
+        for line in constructors + functions:
+            self.assertEqual(scheme.splitlines().count(line), 1, line)
+        upstream = self.files[patch.API_SCHEME].decode()
+        self.assertEqual([line for line in scheme.splitlines() if line and line not in constructors + functions],
+                         [line for line in upstream.splitlines() if line])
+        # The rule of the ids is upstream's own: it gives every one of them.
+        for line in upstream.splitlines():
+            m = re.match(r"[\w.]+#([0-9a-f]+) ", line)
+            if m:
+                self.assertEqual(patch.music_schema.line_id(line), int(m.group(1), 16), line)
+        for d, files in patch.music_core_files():
+            self.assertTrue(files)
+            for rel, text in files:
+                self.assertEqual(tree.read(f"{d}/{rel}"), text)
+        # Each edit is needed: without it the check fails.
+        for rel, old, new in patch.MUSIC_CORE_EDITS:
+            with self.subTest(edit=new.strip().splitlines()[0][:60]):
+                text = tree.read(rel)
+                tree.write(rel, text.replace(new, old))
+                with self.assertRaisesRegex(patch.PatchError, "an edit of the Music section"):
+                    patch.verify_music_core(tree)
+                tree.write(rel, text)
+        tree.write(patch.API_SCHEME, scheme.replace(functions[3] + "\n", ""))
+        with self.assertRaisesRegex(patch.PatchError, "1 of Pluma's own lines"):
+            patch.verify_music_core(tree)
+        tree.write(patch.API_SCHEME, scheme)
+        patch.verify_music_core(tree)
+
+    def test_music_is_declared_only_where_it_can_be_shown(self):
+        declared = '    dataDict[@"pluma_music"] = @1;\n'
+        # A build for a real server, until PLUMA_MUSIC=release (task 156).
+        tree, server = self.run_patch()
+        self.assertEqual(server.music_version, 0)
+        config = tree.read(patch.BUILD_CONFIG)
+        self.assertNotIn("pluma_music", config)
+        self.assertIn('    dataDict[@"pluma_cdn"] = @1;\n', config)
+        tree.write(patch.BUILD_CONFIG, config.replace(patch.MUSIC_PARAM_ANCHOR, patch.MUSIC_PARAM_ANCHOR + declared))
+        with self.assertRaisesRegex(patch.PatchError, "cannot show the section's messages declares pluma_music"):
+            patch.verify_music_app(tree, server)
+        self.tearDown()
+        # A build for the development server.
+        tree, dev = self.run_patch(server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1")
+        self.assertEqual(tree.read(patch.BUILD_CONFIG).count(declared), 1)
+        self.tearDown()
+        tree, release = self.run_patch(app={"PLUMA_MUSIC": "release"})
+        self.assertEqual(release.music_version, 1)
+        config = tree.read(patch.BUILD_CONFIG)
+        self.assertEqual(config.count(declared), 1)
+        tree.write(patch.BUILD_CONFIG, config.replace(declared, ""))
+        with self.assertRaisesRegex(patch.PatchError, "pluma_music 1 is not declared once"):
+            patch.verify_music_app(tree, release)
+
+    def test_every_process_sends_the_params(self):
+        # Upstream's share extension left them out.
+        self.assertIn(b"                appData: .single(nil),\n", self.files[patch.SHARE_CONTEXT])
+        tree, c = self.run_patch(app={"PLUMA_MUSIC": "release"})
+        self.assertNotIn("appData: .single(nil)", tree.read(patch.SHARE_CONTEXT))
+        for rel, s, _ in patch.MUSIC_PARAMS_SITES:
+            with self.subTest(rel=rel, text=s):
+                text = tree.read(rel)
+                tree.write(rel, text.replace(s, "another("))
+                with self.assertRaises(patch.PatchError):
+                    patch.verify_music_app(tree, c)
+                tree.write(rel, text)
+        # A process that connects in a place the check does not know.
+        for rel in ("Telegram/WidgetKitWidget/TodayViewController.swift", "Telegram/BroadcastUpload/BroadcastUploadExtension.swift"):
+            with self.subTest(rel=rel):
+                text = tree.read(rel)
+                tree.write(rel, text + "let arguments = NetworkInitializationArguments(\n")
+                with self.assertRaisesRegex(patch.PatchError, "another process or place connects"):
+                    patch.verify_music_app(tree, c)
+                tree.write(rel, text)
+        patch.verify_music_app(tree, c)
 
     def test_damaged_images(self):
         # A changed or missing upstream image stops the patch too.

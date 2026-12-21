@@ -53,6 +53,10 @@ So are Premium's screens, badges, buttons and stars.
 Large files come over HTTPS from the server's CDN when the server redirects
 there; the key, the IV and the hashes come from the server over MTProto.
 
+The schema has Pluma's own constructors of the Music section, and every process
+of the app that connects declares the capability that brings them, once
+PLUMA_MUSIC says that the app can show them.
+
 Where the server's address is blocked, the app reaches it through an edge,
 a WebSocket in TLS through a CDN (PLUMA_EDGE_WS_URLS and the server's
 pluma_edge).
@@ -72,6 +76,7 @@ import textwrap
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import music as music_catalog  # noqa: E402
+import music_schema  # noqa: E402
 
 # The targets of the app, as Make.py names their provisioning profiles
 # (build-system/Make/BuildConfiguration.py): bundle ID suffix, profile name,
@@ -1401,8 +1406,8 @@ class Tree:
 
 # The modules Telegram's macOS app shares with the iOS one: its checkout has
 # this repository as a submodule and tgcalls beside it.
-CORE_DIRS = ("submodules/TelegramCore/", "submodules/MtProtoKit/", "submodules/Postbox/", "submodules/TelegramVoip/",
-             "submodules/TgVoipWebrtc/", "third-party/td/")
+CORE_DIRS = ("submodules/TelegramCore/", "submodules/TelegramApi/", "submodules/MtProtoKit/", "submodules/Postbox/",
+             "submodules/TelegramVoip/", "submodules/TgVoipWebrtc/", "third-party/td/")
 
 
 class CoreTree(Tree):
@@ -1516,6 +1521,18 @@ class Config:
                 self.dev_cdn_http = str(ipaddress.ip_address(dev_cdn_http))
             except ValueError:
                 raise PatchError(f"development HTTP host {dev_cdn_http!r} is not an IP address")
+
+        # The Music capability (task 143): the version of pluma_music the app
+        # declares, 0 for none. "dev" until the app shows the section's
+        # messages: a build for a real server does not declare it then.
+        self.music = need(app, "PLUMA_MUSIC")
+        if self.music not in ("dev", "release"):
+            raise PatchError(f"PLUMA_MUSIC {self.music!r}: \"dev\" (only builds for the development server) or \"release\"")
+        try:
+            version = music_schema.own()[0]
+        except music_schema.SchemaError as e:
+            raise PatchError(str(e)) from None
+        self.music_version = version if self.music == "release" or self.dev_cdn_http else 0
 
         # The edges of the server through a CDN (task 109): none, or 1 to 4
         # wss:// addresses in the order the app tries them.
@@ -1763,6 +1780,7 @@ def patch_core(tree, c):
     patch_cdn_downloads(tree, c)
     patch_edges(tree, c)
     patch_mention_all(tree)
+    patch_music_core(tree)
 
 
 def patch(tree, c):
@@ -1844,6 +1862,8 @@ def patch(tree, c):
     patch_edges(tree, c)
     patch_mention_all(tree)
     patch_music(tree)
+    patch_music_core(tree)
+    patch_music_app(tree, c)
 
     # The build configuration of Make.py, with exactly the keys it reads.
     conf = c.build_configuration()
@@ -5284,6 +5304,8 @@ def verify(tree, c):
     verify_paths(tree, c)
     verify_mention_all(tree)
     verify_music(tree)
+    verify_music_core(tree)
+    verify_music_app(tree, c)
 
     build = tree.read(APP_BUILD)
     if "<string>Telegram</string>" in build or "<string>telegram</string>" in build:
@@ -13863,6 +13885,417 @@ def verify_music(tree):
     for key, value in entries:
         if strings.count(f'"{key}" = ') != 1 or music_strings_entry(key, value["en"]) + "\n" not in strings:
             raise PatchError(f"{STRINGS}: {key} is not there once in English")
+
+
+# --- Music: the schema and the core ----------------------------------------------
+# Tasks 142 and 143 (ADR 0077 of the server, sections 6-9): Pluma's own
+# constructors and methods, and what the core shared with the macOS app makes of
+# them. music/schema/pluma_own.tl is the server's file (tools/tllayergen/schema)
+# byte for byte; its lines go into swift_scheme.tl, of which SwiftTL generates
+# the Api files on every build (TelegramApi/BUILD, genrule TelegramApiGenerated;
+# generate-swiftpm.sh for the macOS app), so no generated file is edited. The
+# files of music/core go to MUSIC_CORE_DIR, part of TelegramCore by its glob
+# (TelegramCore/BUILD, Sources/**; Package.swift, path Sources).
+#
+# The server sends those constructors only to a session that declares
+# pluma_music in the params of initConnection. MtProtoKit sends initConnection
+# when the environment differs from the one it last sent with the auth key, not
+# for each connection (MTRequestMessageService.m 585, 898-903), and the app and
+# its extensions share the key: the server holds the params of whichever process
+# sent them last. So every process of the app that connects declares the same,
+# through BuildConfig.bundleData (MUSIC_PARAMS_SITES).
+#
+# The capability goes out only when the app can show the section's messages:
+# PLUMA_MUSIC in config/app.env is "dev" until then, which declares it in builds
+# for the development server alone; "release" declares it in every build.
+API_SCHEME = "submodules/TelegramApi/swift_scheme.tl"
+MUSIC_CORE_DIR = "submodules/TelegramCore/Sources/PlumaMusic"
+# The tests of music/core on upstream's harness, beside upstream's own
+# (TelegramCore/BUILD, Tests/**; Make.py test, not a part of the app).
+MUSIC_CORE_TESTS_DIR = "submodules/TelegramCore/Tests/PlumaMusic"
+MUSIC_CORE_CATALOGS = (("core", MUSIC_CORE_DIR), ("core-tests", MUSIC_CORE_TESTS_DIR))
+MUSIC_CORE_READERS = {".swift": "swift"}
+POSTBOX_CODING = "submodules/Postbox/Sources/Coding.swift"
+POSTBOX = "submodules/Postbox/Sources/Postbox.swift"
+MESSAGE_TABLE = "submodules/Postbox/Sources/MessageHistoryTable.swift"
+ENCODABLES = "submodules/TelegramCore/Sources/Account/AccountManager.swift"
+STORE_MESSAGE = "submodules/TelegramCore/Sources/ApiUtils/StoreMessage_Telegram.swift"
+FETCHED_MEDIA = "submodules/TelegramCore/Sources/Network/FetchedMediaResource.swift"
+STATE_MANAGER = "submodules/TelegramCore/Sources/State/AccountStateManager.swift"
+TASK_MANAGER = "submodules/TelegramCore/Sources/State/AccountTaskManager.swift"
+PRIVACY_MODEL = "submodules/TelegramCore/Sources/Settings/PrivacySettings.swift"
+PRIVACY_REQUESTS = "submodules/TelegramCore/Sources/TelegramEngine/Privacy/UpdatedAccountPrivacySettings.swift"
+
+MUSIC_CORE_EDITS = (
+    # Postbox: the messages that hold a media of one type, by pages of the
+    # whole history, with the type read from the stored bytes and no media
+    # decoded.
+    (POSTBOX_CODING,
+     "    public func decodeRootObjectWithHash(hash: Int32) -> PostboxCoding? {\n",
+     "    // pluma: the type of the root object (postboxEncodableTypeHash), without decoding it.\n"
+     "    func rootObjectTypeHash() -> Int32? {\n"
+     "        guard PostboxDecoder.positionOnKey(self.buffer.memory, offset: &self.offset, maxOffset: self.buffer.length, length: self.buffer.length, key: \"_\", valueType: .Object), self.offset + 4 <= self.buffer.length else {\n"
+     "            return nil\n"
+     "        }\n"
+     "        var typeHash: Int32 = 0\n"
+     "        memcpy(&typeHash, self.buffer.memory + self.offset, 4)\n"
+     "        return typeHash\n"
+     "    }\n"
+     "\n"
+     "    public func decodeRootObjectWithHash(hash: Int32) -> PostboxCoding? {\n"),
+    (MESSAGE_TABLE,
+     "    func enumerateMedia(lowerBound: MessageIndex?, upperBound: MessageIndex?, limit: Int) -> ([PeerId: Set<MediaId>], [MediaId: Media], MessageIndex?) {\n",
+     "    // pluma: the messages after `after`, of the next `limit` ones, that embed a media of the type, and the last message\n"
+     "    // looked at (nil: there are no more).\n"
+     "    func plumaMessagesWithEmbeddedMedia(typeHash: Int32, after: MessageIndex?, limit: Int) -> (messages: [MessageAndThreadId], end: MessageIndex?) {\n"
+     "        var result: [MessageAndThreadId] = []\n"
+     "        var lastIndex: MessageIndex?\n"
+     "        self.valueBox.range(self.table, start: self.key(after ?? MessageIndex.absoluteLowerBound()), end: self.key(MessageIndex.absoluteUpperBound()), values: { key, value in\n"
+     "            let message = self.readIntermediateEntry(key, value: value).message\n"
+     "            lastIndex = message.index\n"
+     "            \n"
+     "            let embeddedMediaData = message.embeddedMediaData.sharedBufferNoCopy()\n"
+     "            if embeddedMediaData.length > 4 {\n"
+     "                var embeddedMediaCount: Int32 = 0\n"
+     "                embeddedMediaData.read(&embeddedMediaCount, offset: 0, length: 4)\n"
+     "                for _ in 0 ..< embeddedMediaCount {\n"
+     "                    var mediaLength: Int32 = 0\n"
+     "                    embeddedMediaData.read(&mediaLength, offset: 0, length: 4)\n"
+     "                    let decoder = PostboxDecoder(buffer: MemoryBuffer(memory: embeddedMediaData.memory + embeddedMediaData.offset, capacity: Int(mediaLength), length: Int(mediaLength), freeWhenDone: false))\n"
+     "                    if decoder.rootObjectTypeHash() == typeHash {\n"
+     "                        result.append(MessageAndThreadId(messageId: message.id, threadId: message.threadId))\n"
+     "                        break\n"
+     "                    }\n"
+     "                    embeddedMediaData.skip(Int(mediaLength))\n"
+     "                }\n"
+     "            }\n"
+     "            return true\n"
+     "        }, limit: limit)\n"
+     "        return (result, lastIndex)\n"
+     "    }\n"
+     "    \n"
+     "    func enumerateMedia(lowerBound: MessageIndex?, upperBound: MessageIndex?, limit: Int) -> ([PeerId: Set<MediaId>], [MediaId: Media], MessageIndex?) {\n"),
+    (POSTBOX,
+     "    public func enumerateMedia(lowerBound: MessageIndex?, upperBound: MessageIndex?, limit: Int) -> ([PeerId: Set<MediaId>], [MediaId: Media], MessageIndex?) {\n",
+     "    // pluma: see MessageHistoryTable.\n"
+     "    public func plumaMessagesWithEmbeddedMedia(typeHash: Int32, after: MessageIndex?, limit: Int) -> (messages: [MessageAndThreadId], end: MessageIndex?) {\n"
+     "        assert(!self.disposed)\n"
+     "        if let postbox = self.postbox {\n"
+     "            return postbox.messageHistoryTable.plumaMessagesWithEmbeddedMedia(typeHash: typeHash, after: after, limit: limit)\n"
+     "        } else {\n"
+     "            return ([], nil)\n"
+     "        }\n"
+     "    }\n"
+     "    \n"
+     "    public func enumerateMedia(lowerBound: MessageIndex?, upperBound: MessageIndex?, limit: Int) -> ([PeerId: Set<MediaId>], [MediaId: Media], MessageIndex?) {\n"),
+    # The media of a message.
+    (ENCODABLES,
+     "    declareEncodable(TelegramMediaUnsupported.self, f: { TelegramMediaUnsupported(decoder: $0) })\n",
+     "    declareEncodable(TelegramMediaUnsupported.self, f: { TelegramMediaUnsupported(decoder: $0) })\n"
+     "    declarePlumaMusicEncodables() // pluma: the media of the Music section (task 142)\n"),
+    (STORE_MESSAGE,
+     "        case .messageMediaUnsupported:\n"
+     "            return (TelegramMediaUnsupported(), nil, nil, nil, nil, nil)\n",
+     "        case .messageMediaUnsupported:\n"
+     "            return (TelegramMediaUnsupported(), nil, nil, nil, nil, nil)\n"
+     "        // pluma: a track, an album and a playlist of the Music section (task 142).\n"
+     "        case let .messageMediaPlumaTrack(data):\n"
+     "            return (TelegramMediaPlumaTrack(apiMedia: data), nil, nil, nil, nil, nil)\n"
+     "        case let .messageMediaPlumaAlbum(data):\n"
+     "            return (TelegramMediaPlumaAlbum(apiMedia: data), nil, nil, nil, nil, nil)\n"
+     "        case let .messageMediaPlumaPlaylist(data):\n"
+     "            return (TelegramMediaPlumaPlaylist(apiMedia: data), nil, nil, nil, nil, nil)\n"),
+    # Their covers are photos of the message: found by their resource, and with
+    # a new file reference after the message is asked for again.
+    (FETCHED_MEDIA,
+     "        if let file = game.file, let result = findMediaResource(media: file, previousMedia: previousMedia, resource: resource) {\n"
+     "            return result\n"
+     "        }\n",
+     "        if let file = game.file, let result = findMediaResource(media: file, previousMedia: previousMedia, resource: resource) {\n"
+     "            return result\n"
+     "        }\n"
+     "    } else if let music = media as? PlumaMusicMedia {\n"
+     "        // pluma: the cover of a track, an album or a playlist (task 142).\n"
+     "        if let cover = music.cover, let result = findMediaResource(media: cover, previousMedia: previousMedia, resource: resource) {\n"
+     "            return result\n"
+     "        }\n"),
+    (FETCHED_MEDIA,
+     "        if let file = game.file, let result = findMediaResourceById(media: file, resourceId: resourceId) {\n"
+     "            return result\n"
+     "        }\n",
+     "        if let file = game.file, let result = findMediaResourceById(media: file, resourceId: resourceId) {\n"
+     "            return result\n"
+     "        }\n"
+     "    } else if let music = media as? PlumaMusicMedia {\n"
+     "        // pluma: see findMediaResource.\n"
+     "        if let cover = music.cover, let result = findMediaResourceById(media: cover, resourceId: resourceId) {\n"
+     "            return result\n"
+     "        }\n"),
+    # The version of the capability, read from the params the app declares.
+    (NETWORK,
+     "    private let appDataDisposable: Disposable\n",
+     "    private let appDataDisposable: Disposable\n"
+     "    // pluma: the version of pluma_music in the params of initConnection (task 142); nil before the app gave them.\n"
+     "    let plumaMusicVersionPromise = ValuePromise<Int32?>(nil, ignoreRepeated: true)\n"
+     "    var plumaMusicVersion: Signal<Int32?, NoError> {\n"
+     "        return self.plumaMusicVersionPromise.get()\n"
+     "    }\n"),
+    (NETWORK,
+     "            if let currentAppData = syncValue.swap(Data()) {\n",
+     "            let plumaInitialAppData = syncValue.with { $0 } // pluma: see plumaMusicVersion\n"
+     "            if let currentAppData = syncValue.swap(Data()) {\n"),
+    (NETWORK,
+     "            launchTimeline?.mark(.networkCreated)\n",
+     "            launchTimeline?.mark(.networkCreated)\n"
+     "            if let plumaInitialAppData {\n"
+     "                network.plumaMusicVersionPromise.set(plumaDeclaredMusicVersion(appData: plumaInitialAppData))\n"
+     "            }\n"),
+    (NETWORK,
+     "                let buffer = Buffer()\n"
+     "                value.serialize(buffer, true)\n"
+     "                let systemCode = buffer.makeData()\n",
+     "                network?.plumaMusicVersionPromise.set(plumaDeclaredMusicVersion(appData: data)) // pluma: see plumaMusicVersion\n"
+     "                let buffer = Buffer()\n"
+     "                value.serialize(buffer, true)\n"
+     "                let systemCode = buffer.makeData()\n"),
+    # The section's updates, taken where a pushed group arrives.
+    (STATE_MANAGER,
+     "        func addUpdateGroups(_ groups: [UpdateGroup]) {\n"
+     "            self.queue.async {\n",
+     "        // pluma: the Music section's updates and who listens to what (task 142).\n"
+     "        private(set) lazy var plumaMusic = PlumaMusicState(queue: self.queue, currentTime: { [network = self.network] in\n"
+     "            return network.getApproximateRemoteTimestamp()\n"
+     "        })\n"
+     "        \n"
+     "        func addUpdateGroups(_ groups: [UpdateGroup]) {\n"
+     "            self.queue.async {\n"
+     "                self.plumaMusic.receive(groups.flatMap { $0.updates })\n"),
+    (STATE_MANAGER,
+     "    public func updatedStarGiftAuctionMyState() -> Signal<[Int64: GiftAuctionContext.State.MyState], NoError> {\n"
+     "        return self.impl.signalWith { impl, subscriber in\n",
+     "    // pluma: what the person listens to now, nil for nothing, as the server's updates say (task 142).\n"
+     "    public func plumaListening(peerId: EnginePeer.Id) -> Signal<PlumaUserListening?, NoError> {\n"
+     "        return self.impl.signalWith { impl, subscriber in\n"
+     "            return impl.plumaMusic.listening(peerId: peerId).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)\n"
+     "        }\n"
+     "    }\n"
+     "    \n"
+     "    // pluma: the Music section's updates of tracks and of the account's library (task 142).\n"
+     "    public func plumaMusicUpdates() -> Signal<[PlumaMusicUpdate], NoError> {\n"
+     "        return self.impl.signalWith { impl, subscriber in\n"
+     "            return impl.plumaMusic.updates().start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)\n"
+     "        }\n"
+     "    }\n"
+     "    \n"
+     "    public func updatedStarGiftAuctionMyState() -> Signal<[Int64: GiftAuctionContext.State.MyState], NoError> {\n"
+     "        return self.impl.signalWith { impl, subscriber in\n"),
+    # Messages stored as unsupported, read again when the version grows.
+    (TASK_MANAGER,
+     "                    tasks.add(managedNotificationSettingsBehaviors(postbox: self.stateManager.postbox).start())\n",
+     "                    tasks.add(managedNotificationSettingsBehaviors(postbox: self.stateManager.postbox).start())\n"
+     "                    // pluma: messages kept as unsupported by a build with an older pluma_music (task 143).\n"
+     "                    tasks.add(managedPlumaUnsupportedMessages(postbox: self.stateManager.postbox, network: self.stateManager.network, accountPeerId: self.stateManager.accountPeerId).start())\n"),
+    # The privacy key "what I listen to". Nil: the app does not declare the
+    # capability, or the server did not answer; there is no row to show then.
+    (PRIVACY_MODEL,
+     "    public var savedMusic: SelectivePrivacySettings\n",
+     "    public var savedMusic: SelectivePrivacySettings\n"
+     "    public var plumaListening: SelectivePrivacySettings? // pluma: who sees what I listen to (task 142)\n"),
+    (PRIVACY_MODEL,
+     "savedMusic: SelectivePrivacySettings, globalSettings: GlobalPrivacySettings, ",
+     "savedMusic: SelectivePrivacySettings, plumaListening: SelectivePrivacySettings?, globalSettings: GlobalPrivacySettings, "),
+    (PRIVACY_MODEL,
+     "        self.savedMusic = savedMusic\n",
+     "        self.savedMusic = savedMusic\n"
+     "        self.plumaListening = plumaListening\n"),
+    (PRIVACY_MODEL,
+     "        if lhs.savedMusic != rhs.savedMusic {\n"
+     "            return false\n"
+     "        }\n",
+     "        if lhs.savedMusic != rhs.savedMusic {\n"
+     "            return false\n"
+     "        }\n"
+     "        if lhs.plumaListening != rhs.plumaListening {\n"
+     "            return false\n"
+     "        }\n"),
+    (PRIVACY_REQUESTS,
+     "func _internal_requestAccountPrivacySettings(account: Account) -> Signal<AccountPrivacySettings, NoError> {\n",
+     "// pluma: with the rules of \"what I listen to\", asked for apart (plumaRequestListeningPrivacy, task 142).\n"
+     "func _internal_requestAccountPrivacySettings(account: Account) -> Signal<AccountPrivacySettings, NoError> {\n"
+     "    return combineLatest(requestTelegramAccountPrivacySettings(account: account), plumaRequestListeningPrivacy(account: account))\n"
+     "    |> map { settings, plumaListening -> AccountPrivacySettings in\n"
+     "        var settings = settings\n"
+     "        settings.plumaListening = plumaListening\n"
+     "        return settings\n"
+     "    }\n"
+     "}\n"
+     "\n"
+     "private func requestTelegramAccountPrivacySettings(account: Account) -> Signal<AccountPrivacySettings, NoError> {\n"),
+    (PRIVACY_REQUESTS,
+     "                savedMusic: SelectivePrivacySettings(apiRules: savedMusicRules, peers: peerMap),\n",
+     "                savedMusic: SelectivePrivacySettings(apiRules: savedMusicRules, peers: peerMap),\n"
+     "                plumaListening: nil,\n"),
+    (PRIVACY_REQUESTS,
+     "    case savedMusic\n",
+     "    case savedMusic\n"
+     "    case plumaListening // pluma: who sees what I listen to (task 142)\n"),
+    (PRIVACY_REQUESTS,
+     "                return .inputPrivacyKeySavedMusic\n",
+     "                return .inputPrivacyKeySavedMusic\n"
+     "            case .plumaListening:\n"
+     "                return .inputPrivacyKeyPlumaListening\n"),
+)
+UPSTREAM_PATHS += (API_SCHEME, POSTBOX_CODING, POSTBOX, MESSAGE_TABLE)
+
+# The app's side (not the core's).
+SHARE_CONTEXT = "submodules/TelegramUI/Components/ShareExtensionContext/Sources/ShareExtensionContext.swift"
+NOTIFICATION_CONTENT_CONTEXT = "submodules/TelegramUI/Sources/NotificationContentContext.swift"
+NOTIFICATION_SERVICE = "Telegram/NotificationService/Sources/NotificationService.swift"
+NOTIFICATION_CONTENT = "Telegram/NotificationContent/NotificationViewController.swift"
+SIRI_HANDLER = "Telegram/SiriIntents/IntentHandler.swift"
+SHARE_ROOT = "Telegram/Share/ShareRootController.swift"
+PRIVACY_CONTROLLER = "submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift"
+SETTINGS_CONTROLLER = "submodules/SettingsUI/Sources/SettingsController.swift"
+MESSAGE_ITEM = "submodules/TelegramUI/Components/Chat/ChatMessageItemImpl/Sources/ChatMessageItemImpl.swift"
+BUBBLE_ITEM = "submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift"
+
+# (file, old, new, count)
+MUSIC_APP_EDITS = (
+    # Upstream's share extension connects without the params, though it is
+    # given them (ShareRootController.swift 53): its initConnection would take
+    # pluma_music, and pluma_cdn, from every session of the key.
+    (SHARE_CONTEXT,
+     "                appData: .single(nil),\n",
+     "                // pluma: the params of every process of the app, as the server keeps the last ones for the key (task 143).\n"
+     "                appData: .single(initializationData.bundleData),\n", 1),
+    # The settings the privacy screens build again after a change keep "what I
+    # listen to".
+    (PRIVACY_CONTROLLER, "savedMusic: value.savedMusic, ", "savedMusic: value.savedMusic, plumaListening: value.plumaListening, ", 14),
+    (PRIVACY_CONTROLLER, "savedMusic: updated, ", "savedMusic: updated, plumaListening: value.plumaListening, ", 1),
+    (SETTINGS_CONTROLLER, "savedMusic: value.savedMusic, ", "savedMusic: value.savedMusic, plumaListening: value.plumaListening, ", 2),
+    # Until the section's bubble is there (task 150), its messages show as
+    # what they are to this build: unsupported.
+    (MESSAGE_ITEM,
+     "                } else if media is TelegramMediaUnsupported {\n",
+     "                } else if media is TelegramMediaUnsupported || media is PlumaMusicMedia { // pluma: no bubble of its own yet (task 143)\n", 1),
+    (BUBBLE_ITEM,
+     "            } else if let _ = media as? TelegramMediaUnsupported {\n",
+     "            } else if media is TelegramMediaUnsupported || media is PlumaMusicMedia { // pluma: no bubble of its own yet (task 143)\n", 1),
+)
+# The params of initConnection are made in one place, and every process that
+# connects takes them from there: (file, text, count).
+MUSIC_PARAMS_SITES = (
+    (APP_DELEGATE, "NetworkInitializationArguments(", 1),
+    (APP_DELEGATE, "buildConfig.bundleData(withAppToken: token, ", 1),
+    (NOTIFICATION_SERVICE, "NetworkInitializationArguments(", 1),
+    (NOTIFICATION_SERVICE, "appData: .single(buildConfig.bundleData(withAppToken: nil, ", 1),
+    (NOTIFICATION_CONTENT, "bundleData: buildConfig.bundleData(withAppToken: nil, ", 1),
+    (NOTIFICATION_CONTENT_CONTEXT, "NetworkInitializationArguments(", 1),
+    (NOTIFICATION_CONTENT_CONTEXT, "appData: .single(self.initializationData.bundleData), ", 1),
+    (SIRI_HANDLER, "NetworkInitializationArguments(", 1),
+    (SIRI_HANDLER, "appData: .single(buildConfig.bundleData(withAppToken: nil, ", 1),
+    (SHARE_ROOT, "bundleData: buildConfig.bundleData(withAppToken: nil, ", 1),
+    (SHARE_CONTEXT, "NetworkInitializationArguments(", 1),
+    (SHARE_CONTEXT, "appData: .single(initializationData.bundleData),\n", 1),
+)
+# Where a process that connects would be: the app's targets and the module of
+# their contexts. No other file there makes network arguments.
+MUSIC_PROCESS_DIRS = ("Telegram/NotificationService", "Telegram/NotificationContent", "Telegram/Share", "Telegram/SiriIntents",
+                      "Telegram/WidgetKitWidget", "Telegram/BroadcastUpload", "submodules/TelegramUI/Sources",
+                      "submodules/TelegramUI/Components/ShareExtensionContext")
+MUSIC_PARAM_ANCHOR = '    dataDict[@"pluma_cdn"] = @1;\n'
+UPSTREAM_PATHS += tuple(p for p in ("Telegram/NotificationService", "Telegram/NotificationContent", "Telegram/Share",
+                                    "Telegram/SiriIntents", "Telegram/WidgetKitWidget", "Telegram/BroadcastUpload",
+                                    SHARE_CONTEXT, NOTIFICATION_CONTENT_CONTEXT, PRIVACY_CONTROLLER, SETTINGS_CONTROLLER,
+                                    MESSAGE_ITEM, BUBBLE_ITEM) if p not in UPSTREAM_PATHS)
+
+
+def music_param(version):
+    return ("    // pluma: this build reads the Music section's constructors (task 143, ADR 0077).\n"
+            f'    dataDict[@"{music_schema.PARAM}"] = @{version};\n')
+
+
+def music_core_files():
+    """[(directory in the tree, [(path in it, text)])] of music/core and its
+    tests."""
+    try:
+        return [(d, music_catalog.catalog_files(name, MUSIC_CORE_READERS)) for name, d in MUSIC_CORE_CATALOGS]
+    except music_catalog.CatalogError as e:
+        raise PatchError(str(e)) from None
+
+
+def patch_music_core(tree):
+    """The schema and the core of the Music section, for both apps."""
+    try:
+        scheme = music_schema.with_own(tree.read(API_SCHEME))
+    except music_schema.SchemaError as e:
+        raise PatchError(f"{API_SCHEME}: {e}") from None
+    tree.write(API_SCHEME, scheme)
+    for d, files in music_core_files():
+        base = tree.path(d)
+        if base.exists() and any(p.is_file() for p in base.rglob("*")):
+            raise PatchError(f"{d}: already there; upstream has a directory of that name")
+        for rel, text in files:
+            tree.add_file(f"{d}/{rel}", text.encode("utf-8"))
+    for rel, old, new in MUSIC_CORE_EDITS:
+        tree.replace(rel, old, new)
+
+
+def verify_music_core(tree):
+    try:
+        missing = music_schema.missing(tree.read(API_SCHEME))
+    except music_schema.SchemaError as e:
+        raise PatchError(str(e)) from None
+    if missing:
+        raise PatchError(f"{API_SCHEME}: {len(missing)} of Pluma's own lines are not there once ({missing[0][:80]!r})")
+    for d, files in music_core_files():
+        base = tree.path(d)
+        present = sorted(p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file()) if base.is_dir() else []
+        if present != [rel for rel, _ in files]:
+            raise PatchError(f"{d}: holds {present}, the catalog {[rel for rel, _ in files]}")
+        for rel, text in files:
+            if tree.read(f"{d}/{rel}") != text:
+                raise PatchError(f"{d}/{rel}: not the file of music/core")
+    for rel, old, new in MUSIC_CORE_EDITS:
+        if tree.read(rel).count(new) != 1:
+            raise PatchError(f"{rel}: an edit of the Music section is not there once ({new.strip().splitlines()[-1][:80]!r})")
+
+
+def patch_music_app(tree, c):
+    """The capability in the params of initConnection, for every process of
+    the app, and what the app shows of the section's messages for now."""
+    for rel, old, new, count in MUSIC_APP_EDITS:
+        tree.replace(rel, old, new, count=count)
+    if c.music_version:
+        tree.replace(BUILD_CONFIG, MUSIC_PARAM_ANCHOR, MUSIC_PARAM_ANCHOR + music_param(c.music_version))
+
+
+def verify_music_app(tree, c):
+    for rel, old, new, count in MUSIC_APP_EDITS:
+        text = tree.read(rel)
+        if text.count(new) != count or (old not in new and old in text):
+            raise PatchError(f"{rel}: an edit of the Music section is not there ({new.strip().splitlines()[-1][:80]!r})")
+    config = tree.read(BUILD_CONFIG)
+    found = config.count(f'"{music_schema.PARAM}"')
+    if c.music_version:
+        if found != 1 or config.count(MUSIC_PARAM_ANCHOR + music_param(c.music_version)) != 1:
+            raise PatchError(f"{BUILD_CONFIG}: {music_schema.PARAM} {c.music_version} is not declared once")
+    elif found:
+        raise PatchError(f"{BUILD_CONFIG}: a build that cannot show the section's messages declares {music_schema.PARAM}")
+    # Every process that connects sends these params: no other place makes
+    # network arguments, and none of these leaves the params out.
+    counted = {}
+    for rel, s, count in MUSIC_PARAMS_SITES:
+        found = tree.read(rel).count(s)
+        if found != count:
+            raise PatchError(f"{rel}: {found} occurrences of {s!r}, expected {count}; a process may connect without the params")
+        if s == "NetworkInitializationArguments(":
+            counted[rel] = count
+    for d in MUSIC_PROCESS_DIRS:
+        for p in sorted(tree.path(d).rglob("*.swift")):
+            rel = p.relative_to(tree.root).as_posix()
+            if rel not in counted and "NetworkInitializationArguments(" in p.read_text(encoding="utf-8"):
+                raise PatchError(f"{rel}: another process or place connects; its params are not known to have {music_schema.PARAM}")
 
 
 def main(argv=None):
