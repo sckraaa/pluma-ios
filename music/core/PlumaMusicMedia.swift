@@ -190,7 +190,7 @@ func plumaForwardedMedia(_ media: Media, attributes: [MessageAttribute]) -> Medi
     guard let track = media as? TelegramMediaPlumaTrack, let attribute = attributes.first(where: { $0 is ForwardVideoTimestampAttribute }) as? ForwardVideoTimestampAttribute else {
         return media
     }
-    return TelegramMediaPlumaTrack(track: track.track, startTimestamp: attribute.timestamp)
+    return TelegramMediaPlumaTrack(track: track.track, startTimestamp: attribute.timestamp > 0 ? attribute.timestamp : nil)
 }
 
 extension TelegramMediaPlumaTrack {

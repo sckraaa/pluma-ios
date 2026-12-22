@@ -99,8 +99,8 @@ public enum PlumaMusic {
 
     /// The Music tab of the sheet under the paperclip. `isBanned`: the chat takes no music from this person. `send` gets the
     /// items in the order they were chosen.
-    public static func makeAttachScreen(context: AccountContext, isBanned: Bool, selectFiles: @escaping () -> Void, send: @escaping (_ media: [PlumaMusicMedia], _ caption: NSAttributedString?, _ silently: Bool) -> Void) -> AttachmentContainable {
-        return PlumaMusicAttachScreen(context: context, isBanned: isBanned, selectFiles: selectFiles, send: send)
+    public static func makeAttachScreen(context: AccountContext, isBanned: Bool, selectFiles: @escaping () -> Void, chooseTime: @escaping (_ done: @escaping (_ time: Int32, _ silently: Bool) -> Void) -> Void, send: @escaping (_ media: [PlumaMusicMedia], _ caption: NSAttributedString?, _ time: PlumaMusicSendTime) -> Void) -> AttachmentContainable {
+        return PlumaMusicAttachScreen(context: context, isBanned: isBanned, selectFiles: selectFiles, chooseTime: chooseTime, send: send)
     }
 
     // MARK: "Data and Storage"

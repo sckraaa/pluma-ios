@@ -9,10 +9,19 @@ import AccountContext
 import AttachmentUI
 import PlumaMusicSupport
 
+/// When what is chosen in the sheet goes to the chat.
+public enum PlumaMusicSendTime {
+    case now(silently: Bool)
+    case whenOnline
+    case at(Int32, silently: Bool)
+}
+
 /// The Music tab of the sheet under the paperclip: short, made for sending and not for browsing. A tap sends at once, a
 /// long press starts a choice of several, in the order of the taps.
 final class PlumaMusicAttachScreen: PlumaMusicHostScreen, AttachmentContainable {
-    typealias Send = (_ media: [PlumaMusicMedia], _ caption: NSAttributedString?, _ silently: Bool) -> Void
+    typealias Send = (_ media: [PlumaMusicMedia], _ caption: NSAttributedString?, _ time: PlumaMusicSendTime) -> Void
+    /// Asks for the time of a delayed message.
+    typealias ChooseTime = (_ done: @escaping (_ time: Int32, _ silently: Bool) -> Void) -> Void
 
     public var requestAttachmentMenuExpansion: () -> Void = {}
     public var updateNavigationStack: (@escaping ([AttachmentContainable]) -> ([AttachmentContainable], AttachmentMediaPickerContext?)) -> Void = { _ in }
@@ -33,16 +42,18 @@ final class PlumaMusicAttachScreen: PlumaMusicHostScreen, AttachmentContainable 
     private let picker: PlumaMusicPickerModel
     private let isBanned: Bool
     private let selectFiles: () -> Void
+    private let chooseTime: ChooseTime
     private let send: Send
     private var isPanelShown = true
     fileprivate var caption: NSAttributedString?
     fileprivate let selectionCount = ValuePromise<Int>(0, ignoreRepeated: true)
 
     /// `isBanned`: the chat takes no music from this person.
-    init(context: AccountContext, isBanned: Bool, selectFiles: @escaping () -> Void, send: @escaping Send) {
+    init(context: AccountContext, isBanned: Bool, selectFiles: @escaping () -> Void, chooseTime: @escaping ChooseTime, send: @escaping Send) {
         self.picker = PlumaMusicPickerModel(context: context)
         self.isBanned = isBanned
         self.selectFiles = selectFiles
+        self.chooseTime = chooseTime
         self.send = send
         super.init(context: context, hasNavigationBar: false)
         self.picker.selectionChanged = { [weak self] count in
@@ -72,7 +83,7 @@ final class PlumaMusicAttachScreen: PlumaMusicHostScreen, AttachmentContainable 
         return AnyView(PlumaMusicPickerView(picker: self.picker, isBanned: self.isBanned, selectFiles: self.selectFiles, close: { [weak self] in
             self?.close()
         }, send: { [weak self] media in
-            self?.finish([media], caption: nil, silently: false)
+            self?.finish([media], caption: nil, time: .now(silently: false))
         }))
     }
 
@@ -85,15 +96,21 @@ final class PlumaMusicAttachScreen: PlumaMusicHostScreen, AttachmentContainable 
         }
     }
 
-    fileprivate func sendSelected(silently: Bool) {
-        self.finish(self.picker.selected.map { self.picker.media($0) }, caption: self.caption, silently: silently)
+    fileprivate func sendSelected(_ time: PlumaMusicSendTime) {
+        self.finish(self.picker.selected.map { self.picker.media($0) }, caption: self.caption, time: time)
     }
 
-    private func finish(_ media: [PlumaMusicMedia], caption: NSAttributedString?, silently: Bool) {
+    fileprivate func scheduleSelected() {
+        self.chooseTime({ [weak self] time, silently in
+            self?.sendSelected(.at(time, silently: silently))
+        })
+    }
+
+    private func finish(_ media: [PlumaMusicMedia], caption: NSAttributedString?, time: PlumaMusicSendTime) {
         if media.isEmpty {
             return
         }
-        self.send(media, caption, silently)
+        self.send(media, caption, time)
         self.close()
     }
 
@@ -103,6 +120,12 @@ final class PlumaMusicAttachScreen: PlumaMusicHostScreen, AttachmentContainable 
     }
 
     // MARK: The sheet
+
+    /// A swipe closes the sheet without asking the screen.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        self.picker.finish()
+    }
 
     public var mediaPickerContext: AttachmentMediaPickerContext? {
         return PlumaMusicAttachContext(screen: self)
@@ -135,7 +158,11 @@ private final class PlumaMusicAttachContext: AttachmentMediaPickerContext {
     }
 
     func send(mode: AttachmentMediaPickerSendMode, attachmentMode: AttachmentMediaPickerAttachmentMode, parameters: ChatSendMessageActionSheetController.SendParameters?) {
-        self.screen?.sendSelected(silently: mode == .silently)
+        self.screen?.sendSelected(mode == .whenOnline ? .whenOnline : .now(silently: mode == .silently))
+    }
+
+    func schedule(parameters: ChatSendMessageActionSheetController.SendParameters?) {
+        self.screen?.scheduleSelected()
     }
 }
 
