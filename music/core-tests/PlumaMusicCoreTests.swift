@@ -276,7 +276,11 @@ final class PlumaUnsupportedMessagesTests: StateSyncTestCase {
     }
 
     private func media(_ peerId: PeerId, _ id: Int32) -> Media? {
-        return self.fixture.transaction { $0.getMessage(self.messageId(peerId, id))?.media.first } ?? nil
+        return self.media(self.messageId(peerId, id))
+    }
+
+    private func media(_ id: MessageId) -> Media? {
+        return self.fixture.transaction { $0.getMessage(id)?.media.first } ?? nil
     }
 
     private func messages(_ messages: [Api.Message]) -> ScriptedAnswer {
@@ -371,6 +375,31 @@ final class PlumaUnsupportedMessagesTests: StateSyncTestCase {
         XCTAssertTrue(self.media(peerId, 5) is TelegramMediaPlumaAlbum)
     }
 
+    // The answer does not say that its message is scheduled, and a message of the history has the same number.
+    func testAScheduledMessageIsReadInItsNamespace() throws {
+        let peerId = self.seedUserChat(1001)
+        let scheduledId = MessageId(peerId: peerId, namespace: Namespaces.Message.ScheduledCloud, id: 5)
+        let getScheduledMessages = "messages.getScheduledMessages"
+        self.fixture.storeMessage(peerId: peerId, id: 5, timestamp: self.baseDate, authorId: peerId, text: "", media: [TelegramMediaUnsupported()])
+        let scheduled = try XCTUnwrap(StoreMessage(apiMessage: StateSyncApi.privateMessage(id: 5, peerUserId: 1001, date: self.baseDate + 1000, text: "", outgoing: true, media: .messageMediaUnsupported), accountPeerId: StateSyncFixture.accountPeerId, peerIsForum: false, namespace: Namespaces.Message.ScheduledCloud))
+        self.fixture.transaction { transaction -> Void in
+            let _ = transaction.addMessages([scheduled], location: .Random)
+        }
+        XCTAssertTrue(self.media(scheduledId) is TelegramMediaUnsupported)
+        self.server.on(Name.messagesGetMessages, self.messages([
+            StateSyncApi.privateMessage(id: 5, peerUserId: 1001, date: self.baseDate, text: "", media: .messageMediaUnsupported)
+        ]))
+        self.server.on(getScheduledMessages, self.messages([
+            StateSyncApi.privateMessage(id: 5, peerUserId: 1001, date: self.baseDate + 1000, text: "", outgoing: true, media: MusicApi.trackMedia())
+        ]))
+        self.network.plumaMusicVersionPromise.set(1)
+        self.start()
+        self.fixture.eventually { self.storedState == PlumaUnsupportedMessagesState(version: 1) }
+        XCTAssertEqual(self.count(getScheduledMessages), 1)
+        XCTAssertTrue(self.media(scheduledId) is TelegramMediaPlumaTrack)
+        XCTAssertTrue(self.media(peerId, 5) is TelegramMediaUnsupported)
+    }
+
     func testPagesGoOnWhereTheyStopped() {
         let peerId = self.seedUserChat(1001)
         for id in 1 ... 5 as ClosedRange<Int32> {
@@ -435,5 +464,10 @@ final class PlumaUnsupportedMessagesTests: StateSyncTestCase {
             PlumaUnsupportedMessagesRequest(peerId: user, namespace: Namespaces.Message.QuickReplyCloud, threadId: 80, ids: [8]),
             PlumaUnsupportedMessagesRequest(peerId: channel, namespace: Namespaces.Message.Cloud, threadId: nil, ids: [10])
         ])
+        // What an answer may store: the messages asked for, and no other.
+        XCTAssertTrue(requests[2].contains(MessageId(peerId: user, namespace: Namespaces.Message.ScheduledCloud, id: 6)))
+        XCTAssertFalse(requests[2].contains(MessageId(peerId: user, namespace: Namespaces.Message.Cloud, id: 6)))
+        XCTAssertFalse(requests[2].contains(MessageId(peerId: user, namespace: Namespaces.Message.ScheduledCloud, id: 7)))
+        XCTAssertFalse(requests[2].contains(MessageId(peerId: channel, namespace: Namespaces.Message.ScheduledCloud, id: 6)))
     }
 }

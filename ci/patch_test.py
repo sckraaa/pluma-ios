@@ -2657,9 +2657,11 @@ class UpstreamTest(unittest.TestCase):
         before = {rel: tree.read(rel) for rel in rels}
         self.tearDown()
         tree, _ = self.run_patch()
-        # The strings of tasks 118 and 119 come after those of the group calls.
+        # The strings of tasks 118 and 119 and of the Music section come after those of the group calls.
         later = (patch.UPSTREAM_TEXT_STRINGS_HEAD + "".join(entry + "\n" for entry in patch.upstream_text_entries())
-                 + patch.MENTION_ALL_STRINGS_HEAD + "".join(entry + "\n" for entry in patch.mention_all_entries()))
+                 + patch.MENTION_ALL_STRINGS_HEAD + "".join(entry + "\n" for entry in patch.mention_all_entries())
+                 + patch.MUSIC_STRINGS_HEAD + "".join(patch.music_strings_entry(key, text["en"]) + "\n"
+                                                      for key, text in patch.music_sources()[1]))
         self.assertTrue(before[patch.STRINGS].endswith(later))
         expected = {patch.STRINGS: before[patch.STRINGS][:-len(later)] + patch.GROUP_CALL_STRINGS_HEAD
                     + "".join(entry + "\n" for entry in patch.group_call_entries()) + later}
@@ -4961,7 +4963,8 @@ class MusicTest(unittest.TestCase):
                           '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicUI",\n'
                           '        "//submodules/TelegramUI/Components/Stories/StoryContainerScreen",\n',
                           tree.read(patch.TELEGRAM_UI_BUILD))
-            self.assertEqual(tree.read(patch.STRINGS), self.STRINGS)
+            self.assertEqual(tree.read(patch.STRINGS),
+                             self.STRINGS + '\n// pluma: the Music section (ADR 0077 of the server).\n"Pluma.Music.Title" = "Music";\n')
             with self.assertRaisesRegex(patch.PatchError, "already there"):
                 patch.patch_music(tree)
 

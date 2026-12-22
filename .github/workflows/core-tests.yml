@@ -1,0 +1,60 @@
+# Runs the tests of music/core-tests: the media, the updates and the pass over
+# the unsupported messages of the Music section's core, on upstream's harness of
+# a scripted server and a real database, in the simulator (ci/build.sh
+# core-tests). The ios workflow builds the app and does not compile them.
+#
+# On a pull request that changes the core, its tests, the schema or the
+# upstream, and by hand: after a change of the core's edits in ci/patch.py
+# (MUSIC_CORE_EDITS), which is too common a file to start it.
+#
+# It reads the Bazel cache of the simulator build, which has most of the core's
+# dependencies, and saves none.
+name: core-tests
+
+on:
+  pull_request:
+    paths:
+      - music/core/**
+      - music/core-tests/**
+      - music/schema/**
+      - upstream.env
+      - ci/build.sh
+      - ci/setup.sh
+      - .github/workflows/core-tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      UPSTREAM_DIR: /Users/Shared/telegram-ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Xcode, disk space, Metal toolchain
+        run: ci/setup.sh build
+      - name: Fetch upstream
+        run: ci/fetch-upstream.sh full
+      - name: Simulator runtime of the tests
+        run: ci/setup.sh simulator
+      - name: Patch for the development server
+        run: ci/configure.sh dev
+      - name: Restore the Bazel cache of the simulator build
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/pluma-bazel
+          key: bazel-sim-${{ hashFiles('upstream.env', 'config/**', 'ci/patch.py') }}-
+          restore-keys: |
+            bazel-sim-${{ hashFiles('upstream.env', 'config/**', 'ci/patch.py') }}-
+            bazel-sim-
+      - name: Tests
+        run: ci/build.sh core-tests

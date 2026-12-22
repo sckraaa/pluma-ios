@@ -4,11 +4,14 @@
 #                   other), makes room on the disk (PLUMA_MIN_FREE_GB, default
 #                   60) and installs the Metal toolchain, which Xcode 26
 #                   downloads separately;
+#   setup.sh simulator  installs the simulator runtime upstream's
+#                   TelegramCoreTests ask for, when the image has it not or
+#                   "build" made room of it (after ci/fetch-upstream.sh full);
 #   setup.sh age    the age tool, to encrypt the IPA for the owner.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . ./upstream.env
-mode=${1:?usage: setup.sh build|age}
+mode=${1:?usage: setup.sh build|simulator|age}
 
 retry() {
 	local attempt
@@ -72,6 +75,18 @@ build)
 	fi
 	echo "setup: $(xcrun metal --version | head -n 1)"
 	;;
+simulator)
+	build="${UPSTREAM_DIR:-upstream}/submodules/TelegramCore/BUILD"
+	runtime=$(sed -nE 's/^    os_version = "([0-9.]+)",$/\1/p' "$build")
+	if ! [[ $runtime =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+		echo "setup: $build does not name one simulator runtime; upstream changed it" >&2
+		exit 1
+	fi
+	if ! xcrun simctl list runtimes available | grep -F "iOS $runtime (" >/dev/null; then
+		retry xcodebuild -downloadPlatform iOS -buildVersion "$runtime"
+	fi
+	xcrun simctl list runtimes available | grep -F "iOS $runtime ("
+	;;
 age)
 	if ! command -v age >/dev/null; then
 		HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 retry brew install --quiet age
@@ -79,7 +94,7 @@ age)
 	echo "setup: age $(age --version)"
 	;;
 *)
-	echo "usage: setup.sh build|age" >&2
+	echo "usage: setup.sh build|simulator|age" >&2
 	exit 2
 	;;
 esac

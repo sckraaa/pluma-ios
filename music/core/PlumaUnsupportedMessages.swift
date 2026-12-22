@@ -67,6 +67,10 @@ struct PlumaUnsupportedMessagesRequest: Equatable {
     let namespace: MessageId.Namespace
     let threadId: Int64?
     let ids: [Int32]
+
+    func contains(_ id: MessageId) -> Bool {
+        return id.peerId == self.peerId && id.namespace == self.namespace && self.ids.contains(id.id)
+    }
 }
 
 /// What the server can be asked for among `messages`, by request. Not secret chats and the namespaces of messages the
@@ -157,7 +161,9 @@ private func plumaReadUnsupportedMessages(postbox: Postbox, network: Network, ac
             return postbox.transaction { transaction -> Bool in
                 updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(transaction: transaction, chats: chats, users: users))
                 for message in messages {
-                    guard let storeMessage = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum), case let .Id(id) = storeMessage.id else {
+                    // A message of the API does not say that it is scheduled, and its number can be that of a message of
+                    // the history: the namespace is the request's.
+                    guard let storeMessage = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForumOrMonoForum, namespace: request.namespace), case let .Id(id) = storeMessage.id, request.contains(id) else {
                         continue
                     }
                     transaction.updateMessage(id, update: { current in
