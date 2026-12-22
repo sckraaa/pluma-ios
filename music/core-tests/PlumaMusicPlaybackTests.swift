@@ -146,6 +146,14 @@ final class PlumaMusicListeningRequestTests: XCTestCase {
 }
 
 final class PlumaMusicOfflineTests: XCTestCase {
+    private static let logger: Logger = {
+        let path = NSTemporaryDirectory() + "pluma-music-logs"
+        let logger = Logger(rootPath: path, basePath: path)
+        logger.logToFile = false
+        logger.logToConsole = false
+        return logger
+    }()
+
     private var directory = ""
     /// What the server answers a track with: nothing, until the test says.
     private let failures = Atomic<[Int64: PlumaMusicError]>(value: [:])
@@ -157,6 +165,8 @@ final class PlumaMusicOfflineTests: XCTestCase {
     override func setUp() {
         super.setUp()
         initializeAccountManagement()
+        // An index that is not written is logged: a store may still write as its test's directory goes.
+        Logger.setSharedLogger(PlumaMusicOfflineTests.logger)
         self.directory = NSTemporaryDirectory() + "pluma-music-\(UUID().uuidString)"
     }
 
@@ -280,6 +290,13 @@ final class PlumaMusicOfflineTests: XCTestCase {
         let _ = self.failures.swap([:])
         store.download([track(2)])
         self.wait(store) { $0.status(trackId: 2) == .ready(1010) }
+    }
+
+    func testADirectoryThatCannotBeWritten() {
+        XCTAssertTrue(FileManager.default.createFile(atPath: self.directory, contents: Data()))
+        let store = self.store()
+        store.download([track(1)])
+        self.wait(store) { $0.status(trackId: 1) == .failed(.generic) }
     }
 
     func testAFullDevice() {
