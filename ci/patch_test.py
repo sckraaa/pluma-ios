@@ -127,11 +127,12 @@ class ConfigTest(unittest.TestCase):
         self.assertIs(conf["enable_icloud"], False)
 
     def test_music(self):
-        # The repository's setting: declared to the development server only.
-        self.assertEqual(patch.load_env(ROOT / "config/app.env")["PLUMA_MUSIC"], "dev")
-        self.assertEqual(config().music_version, 0)
-        self.assertEqual(config(server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1").music_version, 1)
-        self.assertEqual(config(app={"PLUMA_MUSIC": "release"}).music_version, 1)
+        # The repository's setting: every build declares it.
+        self.assertEqual(patch.load_env(ROOT / "config/app.env")["PLUMA_MUSIC"], "release")
+        self.assertEqual(config().music_version, 1)
+        dev = {"PLUMA_MUSIC": "dev"}
+        self.assertEqual(config(app=dev).music_version, 0)
+        self.assertEqual(config(app=dev, server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1").music_version, 1)
         for value in ("", "1", "off", "Release"):
             with self.subTest(value=value), self.assertRaisesRegex(patch.PatchError, "PLUMA_MUSIC"):
                 config(app={"PLUMA_MUSIC": value})
@@ -2426,8 +2427,8 @@ class UpstreamTest(unittest.TestCase):
 
     def test_music_is_declared_only_where_it_can_be_shown(self):
         declared = '    dataDict[@"pluma_music"] = @1;\n'
-        # A build for a real server, until PLUMA_MUSIC=release (task 156).
-        tree, server = self.run_patch()
+        # A build for a real server with PLUMA_MUSIC=dev.
+        tree, server = self.run_patch(app={"PLUMA_MUSIC": "dev"})
         self.assertEqual(server.music_version, 0)
         config = tree.read(patch.BUILD_CONFIG)
         self.assertNotIn("pluma_music", config)
@@ -2437,7 +2438,7 @@ class UpstreamTest(unittest.TestCase):
             patch.verify_music_app(tree, server)
         self.tearDown()
         # A build for the development server.
-        tree, dev = self.run_patch(server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1")
+        tree, dev = self.run_patch(app={"PLUMA_MUSIC": "dev"}, server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1")
         self.assertEqual(tree.read(patch.BUILD_CONFIG).count(declared), 1)
         self.tearDown()
         tree, release = self.run_patch(app={"PLUMA_MUSIC": "release"})
