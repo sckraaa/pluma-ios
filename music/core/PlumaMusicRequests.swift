@@ -237,6 +237,7 @@ public func plumaMusicIsOn(appConfiguration: AppConfiguration) -> Bool {
 /// track's document is in no message, so upstream's ways of refreshing a reference do not know it.
 final class PlumaMusicFiles {
     private let trackIds = Atomic<[Int64: Int64]>(value: [:])
+    private let clipTrackIds = Atomic<[Int64: Int64]>(value: [:])
     private let replacedPipe = ValuePipe<Int64>()
 
     func register(file: TelegramMediaFile, trackId: Int64) {
@@ -245,6 +246,19 @@ final class PlumaMusicFiles {
             current[file.fileId.id] = trackId
             return current
         }
+    }
+
+    /// The video of a track's clip.
+    func register(clip: TelegramMediaFile, trackId: Int64) {
+        let _ = self.clipTrackIds.modify { current in
+            var current = current
+            current[clip.fileId.id] = trackId
+            return current
+        }
+    }
+
+    func clipTrackId(fileId: MediaId) -> Int64? {
+        return self.clipTrackIds.with { $0[fileId.id] }
     }
 
     func trackId(fileId: MediaId) -> Int64? {
@@ -264,7 +278,23 @@ final class PlumaMusicFiles {
 
 /// The reference of a track's document, asked for again, or nil when `media` is none of ours.
 func plumaRevalidatedTrackFile(network: Network, files: PlumaMusicFiles, media: Media, resource: MediaResource) -> Signal<RevalidatedMediaResource, RevalidateMediaReferenceError>? {
-    guard let file = media as? TelegramMediaFile, let trackId = files.trackId(fileId: file.fileId) else {
+    guard let file = media as? TelegramMediaFile else {
+        return nil
+    }
+    if let trackId = files.clipTrackId(fileId: file.fileId) {
+        return plumaRequestTrackClip(network: network, files: files, trackId: trackId)
+        |> mapError { _ -> RevalidateMediaReferenceError in
+            return .generic
+        }
+        |> mapToSignal { clip -> Signal<RevalidatedMediaResource, RevalidateMediaReferenceError> in
+            // The server drops videos too; another copy is another document, which the viewer opens anew.
+            guard let updated = findMediaResourceById(media: clip, resourceId: resource.id) else {
+                return .fail(.generic)
+            }
+            return .single(RevalidatedMediaResource(updatedResource: updated, updatedReference: nil))
+        }
+    }
+    guard let trackId = files.trackId(fileId: file.fileId) else {
         return nil
     }
     let isFile = file.resource.id == resource.id
@@ -291,7 +321,19 @@ func plumaRevalidatedTrackFile(network: Network, files: PlumaMusicFiles, media: 
     }
 }
 
-private func plumaRequestTrackFile(network: Network, files: PlumaMusicFiles, trackId: Int64) -> Signal<PlumaMusicTrackFile, PlumaMusicError> {
+private func plumaRequestTrackClip(network: Network, files: PlumaMusicFiles, trackId: Int64) -> Signal<TelegramMediaFile, PlumaMusicError> {
+    return network.request(Api.functions.plumaMusic.getTrackClip(id: trackId), automaticFloodWait: false)
+    |> mapError(PlumaMusicError.init)
+    |> mapToSignal { result -> Signal<TelegramMediaFile, PlumaMusicError> in
+        guard let file = telegramMediaFileFromApiDocument(result, altDocuments: nil) else {
+            return .fail(.unavailable)
+        }
+        files.register(clip: file, trackId: trackId)
+        return .single(file)
+    }
+}
+
+func plumaRequestTrackFile(network: Network, files: PlumaMusicFiles, trackId: Int64) -> Signal<PlumaMusicTrackFile, PlumaMusicError> {
     // One quality for now: every client asks for "high" (section 6 of the ADR, the reserve of the schema).
     return network.request(Api.functions.plumaMusic.getTrackFile(id: trackId, quality: .plumaMusicQualityHigh), automaticFloodWait: false)
     |> mapError(PlumaMusicError.init)
@@ -502,6 +544,41 @@ public final class PlumaMusicRequests {
     /// answers `.preparing`; the caller asks again.
     public func trackFile(id: Int64) -> Signal<PlumaMusicTrackFile, PlumaMusicError> {
         return plumaRequestTrackFile(network: self.network, files: self.files, trackId: id)
+    }
+
+    /// The document of a track, asked for until the server has the recording (PlumaMusicWaiting).
+    public func preparedTrackFile(id: Int64) -> Signal<PlumaMusicTrackFile, PlumaMusicError> {
+        let (network, files) = (self.network, self.files)
+        return plumaMusicPrepared {
+            return plumaRequestTrackFile(network: network, files: files, trackId: id)
+        }
+    }
+
+    /// The video of a track's clip, asked for until the server has the whole of it: some ten or fifteen seconds for one
+    /// nobody has watched lately.
+    public func preparedTrackClip(id: Int64) -> Signal<TelegramMediaFile, PlumaMusicError> {
+        let (network, files) = (self.network, self.files)
+        return plumaMusicPrepared {
+            return plumaRequestTrackClip(network: network, files: files, trackId: id)
+        }
+    }
+
+    /// The words of a track; without lines when nobody has them.
+    public func lyrics(trackId: Int64) -> Signal<PlumaMusicLyrics, PlumaMusicError> {
+        return self.network.request(Api.functions.plumaMusic.getLyrics(trackId: trackId))
+        |> mapError(PlumaMusicError.init)
+        |> map { result -> PlumaMusicLyrics in
+            switch result {
+            case let .lyrics(data):
+                let isSynced = (data.flags & (1 << 0)) != 0
+                return PlumaMusicLyrics(isSynced: isSynced, lines: data.lines.map { line -> PlumaMusicLyrics.Line in
+                    switch line {
+                    case let .plumaMusicLyricsLine(line):
+                        return PlumaMusicLyrics.Line(time: isSynced ? line.timeMs.flatMap { Double($0) / 1000.0 } : nil, text: line.text)
+                    }
+                })
+            }
+        }
     }
 
     /// Tells the server what plays, for the history and for "what I listen to". A report that waits out a limit would say

@@ -59,13 +59,14 @@ struct PlumaMusicLibraryView: View {
             self.row(strings.Pluma_Music_Artists, symbol: "music.mic", .libraryArtists)
             self.row(strings.Pluma_Music_Albums, symbol: "square.stack", .libraryAlbums)
             self.row(strings.Pluma_Music_Tracks, symbol: "music.note", .libraryTracks)
+            self.row(strings.Pluma_Music_Downloaded, symbol: "arrow.down.circle", .downloads)
             self.row(strings.Pluma_Music_History, symbol: "clock", isLast: true, .history)
             PlumaMusicLoading(state: self.list.state, retry: { self.list.reload() }) { items in
                 if items.isEmpty {
                     PlumaMusicNotice(symbol: "music.note.house", title: strings.Pluma_Music_Empty, text: strings.Pluma_Music_EmptyLibraryText)
                 } else if !items.albums.isEmpty || !items.playlists.isEmpty {
                     PlumaMusicShelfHeader(title: strings.Pluma_Music_RecentlyAdded)
-                    PlumaMusicGrid(width: self.model.contentWidth) { width in
+                    PlumaMusicGrid { width in
                         ForEach(items.playlists, id: \.id) { playlist in
                             PlumaMusicCard(playlist: playlist, width: width, model: self.model)
                         }
@@ -92,11 +93,11 @@ struct PlumaMusicGrid<Content: View>: View {
         return 16.0
     }
 
-    let width: CGFloat
+    @EnvironmentObject private var model: PlumaMusicScreenModel
     @ViewBuilder let content: (_ cardWidth: CGFloat) -> Content
 
     var body: some View {
-        let available = max(1.0, self.width - PlumaMusicTheme.margin * 2.0)
+        let available = max(1.0, self.model.contentWidth - PlumaMusicTheme.margin * 2.0)
         let count = max(2, Int(available / 190.0))
         let cardWidth = max(1.0, floor((available - PlumaMusicGrid.spacing * CGFloat(count - 1)) / CGFloat(count)))
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(cardWidth), spacing: PlumaMusicGrid.spacing, alignment: .top), count: count), alignment: .leading, spacing: 20.0) {
@@ -174,7 +175,7 @@ struct PlumaMusicLibraryPart: View {
                     })
                 }
             case .albums:
-                PlumaMusicGrid(width: self.model.contentWidth) { width in
+                PlumaMusicGrid { width in
                     ForEach(items.albums, id: \.id) { album in
                         PlumaMusicCard(album: album, width: width, model: self.model)
                     }

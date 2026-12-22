@@ -114,12 +114,17 @@ final class PlumaMusicLibrary {
         }))
     }
 
-    private func publish() {
+    /// What is saved, with the changes the server has not taken yet.
+    var current: Ids {
         var ids = self.stored
         for change in self.pending {
             ids.set(change.item, change.value)
         }
-        self.idsPromise.set(ids)
+        return ids
+    }
+
+    private func publish() {
+        self.idsPromise.set(self.current)
     }
 
     func set(_ item: PlumaMusicItem, value: Bool) -> Signal<Never, PlumaMusicError> {

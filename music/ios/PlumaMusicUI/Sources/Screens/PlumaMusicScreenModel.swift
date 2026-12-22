@@ -18,13 +18,17 @@ enum PlumaMusicPage {
     /// An album known by its id alone, from a track.
     case albumOfTrack(PlumaMusicTrack)
     case artist(id: Int64, name: String)
-    case playlist(PlumaMusicPlaylist, isSaved: Bool)
+    /// `isSaved`: whether it is in the library, nil when that is not known.
+    case playlist(PlumaMusicPlaylist, isSaved: Bool?)
+    case tracks(title: String, [PlumaMusicTrack])
+    case albums(title: String, [PlumaMusicAlbum])
     case mix(PlumaMusicHomeLayout.Mix, colors: [UInt32])
     case chart(PlumaMusicChart, kind: String)
     case libraryTracks
     case libraryAlbums
     case libraryArtists
     case libraryPlaylists
+    case downloads
     case history
 }
 
@@ -46,8 +50,20 @@ final class PlumaMusicScreenModel: ObservableObject {
     private(set) var presentationData: PresentationData
     @Published var insets = Insets()
     @Published var size = CGSize()
+    /// Where the screen begins in its window: a card of a modal screen does not begin at the top.
+    var origin: CGFloat = 0.0
     @Published private(set) var playback: PlumaMusicPlayer.State?
     @Published private(set) var saved = PlumaMusicLibrary.Ids()
+    /// The music on the device.
+    @Published private(set) var offline = PlumaMusicOffline.empty
+    /// The device has no network: only what is on it plays.
+    @Published private(set) var isOffline = false
+
+    private enum Reach {
+        case none
+        case connecting
+        case server
+    }
     /// Changes when the status bar or the tab is tapped.
     @Published private(set) var scrollToTopToken = 0
 
@@ -80,6 +96,37 @@ final class PlumaMusicScreenModel: ObservableObject {
         |> deliverOnMainQueue).startStrict(next: { [weak self] ids in
             self?.saved = ids
         }))
+        self.disposables.add((self.music.offline.state
+        |> deliverOnMainQueue).startStrict(next: { [weak self] offline in
+            self?.offline = offline
+        }))
+        self.disposables.add((context.account.networkState
+        |> map { state -> Reach in
+            switch state {
+            case .waitingForNetwork:
+                return .none
+            case .connecting:
+                return .connecting
+            case .updating, .online:
+                return .server
+            }
+        }
+        |> distinctUntilChanged
+        |> mapToSignal { reach -> Signal<Bool, NoError> in
+            switch reach {
+            case .none:
+                return .single(true)
+            case .connecting:
+                // Every start connects for a moment; a network the server is not behind does it without an end.
+                return .single(true) |> delay(4.0, queue: .mainQueue())
+            case .server:
+                return .single(false)
+            }
+        }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] isOffline in
+            self?.isOffline = isOffline
+        }))
     }
 
     deinit {
@@ -97,7 +144,14 @@ final class PlumaMusicScreenModel: ObservableObject {
 
     // MARK: Navigation
 
+    /// A screen that has to go before a page opens (the player) opens it itself.
+    var openPage: ((PlumaMusicPage) -> Void)?
+
     func open(_ page: PlumaMusicPage) {
+        if let openPage = self.openPage {
+            openPage(page)
+            return
+        }
         self.push(PlumaMusicPageScreen(context: self.context, page: page))
     }
 
@@ -145,6 +199,123 @@ final class PlumaMusicScreenModel: ObservableObject {
             TextAlertAction(type: .genericAction, title: self.strings.Common_Cancel, action: {}),
             TextAlertAction(type: .destructiveAction, title: action, action: perform)
         ]), in: .window(.root))
+    }
+
+    // MARK: Sending
+
+    func share(_ media: PlumaMusicMedia) {
+        self.share(subject: .media(.standalone(media: media), nil))
+    }
+
+    /// The app's own window "Share", with the moment of a track (PlumaMusicMoment).
+    func share(subject: ShareControllerSubject) {
+        self.controller?.view.endEditing(true)
+        self.controller?.present(self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: subject, externalShare: false, completed: { [weak self] peerIds in
+            self?.shared(with: peerIds)
+        })), in: .window(.root))
+    }
+
+    /// Says where it went, as the app's own player does.
+    private func shared(with peerIds: [EnginePeer.Id]) {
+        let context = self.context
+        let _ = (context.engine.data.get(EngineDataList(peerIds.map(TelegramEngine.EngineData.Item.Peer.Peer.init)))
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] peers in
+            guard let self else {
+                return
+            }
+            let strings = self.strings
+            let names = peers.compactMap { $0 }.map { peer -> String in
+                let name = peer.id == context.account.peerId ? strings.DialogList_SavedMessages : peer.displayTitle(strings: strings, displayOrder: self.presentationData.nameDisplayOrder)
+                return name.replacingOccurrences(of: "**", with: "")
+            }
+            let isSavedMessages = peerIds == [context.account.peerId]
+            let text: String
+            if isSavedMessages {
+                text = strings.Conversation_ForwardTooltip_SavedMessages_One
+            } else if names.count == 1 {
+                text = strings.Conversation_ForwardTooltip_Chat_One(names[0]).string
+            } else if names.count == 2 {
+                text = strings.Conversation_ForwardTooltip_TwoChats_One(names[0], names[1]).string
+            } else if let first = names.first {
+                text = strings.Conversation_ForwardTooltip_ManyChats_One(first, "\(names.count - 1)").string
+            } else {
+                return
+            }
+            self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .forward(savedMessages: isSavedMessages, text: text), elevatedLayout: self.playback != nil, animateInAsReplacement: false, action: { _ in
+                return false
+            }), in: .current)
+        })
+    }
+
+    // MARK: The device
+
+    /// An album that is on the device, to be shown before the server answers and without a network.
+    func offlineAlbum(id: Int64) -> PlumaMusicAlbumFull? {
+        guard let collection = self.offline.collection(id: .album(id)), case let .album(album) = collection.content else {
+            return nil
+        }
+        return PlumaMusicAlbumFull(album: album, tracks: self.offlineTracks(collection.trackIds))
+    }
+
+    func offlinePlaylist(id: Int64) -> PlumaMusicPlaylistFull? {
+        guard let collection = self.offline.collection(id: .playlist(id)), case let .playlist(playlist) = collection.content else {
+            return nil
+        }
+        let tracks = self.offlineTracks(collection.trackIds)
+        return PlumaMusicPlaylistFull(playlist: playlist, count: Int32(tracks.count), tracks: tracks, owner: nil, hash: 0)
+    }
+
+    private func offlineTracks(_ ids: [Int64]) -> [PlumaMusicTrack] {
+        return ids.compactMap { self.music.offline.track(id: $0) }
+    }
+
+    /// Downloads a track, gives up its download, tries it again after a failure, or deletes it from the device.
+    func toggleDownload(_ track: PlumaMusicTrack) {
+        switch self.offline.status(trackId: track.id) {
+        case nil, .failed:
+            self.music.offline.download([track])
+        case .waiting, .loading, .ready:
+            self.music.offline.remove(trackIds: [track.id])
+        }
+    }
+
+    func toggleDownload(_ content: PlumaMusicOfflineContent, tracks: [PlumaMusicTrack]) {
+        switch self.offline.status(collection: content.id) {
+        case nil, .failed:
+            self.music.offline.download(content, tracks: tracks)
+        case .waiting, .loading, .ready:
+            self.music.offline.remove(collection: content.id)
+        }
+    }
+
+    /// What the button of a download does now.
+    func downloadTitle(_ status: PlumaMusicOfflineStatus?) -> String {
+        switch status {
+        case nil, .failed:
+            return self.strings.Pluma_Music_Download
+        case .waiting, .loading:
+            return self.strings.Common_Cancel
+        case .ready:
+            return self.strings.Pluma_Music_RemoveDownload
+        }
+    }
+
+    /// How a download goes; nil for what is not being downloaded.
+    func downloadText(_ status: PlumaMusicOfflineStatus?) -> String? {
+        switch status {
+        case nil, .ready:
+            return nil
+        case .waiting:
+            return self.strings.Pluma_Music_DownloadWaiting
+        case let .loading(share):
+            return share > 0.0 ? "\(self.strings.Pluma_Music_Downloading) · \(Int(share * 100.0))%" : self.strings.Pluma_Music_Downloading
+        case .failed(.generic):
+            return self.strings.Pluma_Music_DownloadFailed
+        case .failed(.unavailable):
+            return self.strings.Pluma_Music_TrackUnavailable
+        case .failed(.noSpace):
+            return self.strings.Pluma_Music_DownloadNoSpace
+        }
     }
 
     // MARK: Tracks

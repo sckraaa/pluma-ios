@@ -20,6 +20,8 @@ struct PlumaMusicTheme {
     let fill: Color
     /// The hairline around a picture, so that a light cover does not melt into a white screen.
     let pictureBorder: Color
+    /// The ring of a check that is off.
+    let checkBorder: Color
     private let textScale: CGFloat
 
     /// The margin of a screen: titles, shelves, plain rows.
@@ -30,7 +32,10 @@ struct PlumaMusicTheme {
     static let shelfSpacing: CGFloat = 12.0
 
     init(_ presentationData: PresentationData) {
-        let theme = presentationData.theme
+        self.init(presentationData.theme, textScale: presentationData.listsFontSize.itemListBaseFontSize / 17.0)
+    }
+
+    init(_ theme: PresentationTheme, textScale: CGFloat = 1.0) {
         self.isDark = theme.overallDarkAppearance
         self.background = Color(theme.list.plainBackgroundColor)
         self.primary = Color(theme.list.itemPrimaryTextColor)
@@ -42,7 +47,8 @@ struct PlumaMusicTheme {
         self.destructive = Color(theme.list.itemDestructiveColor)
         self.fill = Color(theme.list.itemPrimaryTextColor.withMultipliedAlpha(theme.overallDarkAppearance ? 0.1 : 0.06))
         self.pictureBorder = Color(UIColor(white: theme.overallDarkAppearance ? 1.0 : 0.0, alpha: theme.overallDarkAppearance ? 0.1 : 0.08))
-        self.textScale = presentationData.listsFontSize.itemListBaseFontSize / 17.0
+        self.checkBorder = Color(theme.list.itemCheckColors.strokeColor)
+        self.textScale = textScale
     }
 
     /// `size`: at the app's usual text size.

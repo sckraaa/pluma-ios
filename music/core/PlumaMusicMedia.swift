@@ -150,10 +150,47 @@ private func plumaMusicIndexableText(_ parts: [String]) -> String? {
     return result.isEmpty ? nil : result
 }
 
+/// One line for a message in a list, a reply or a pinned message: who and what, with the word for an album or a playlist.
+public func plumaMusicMessageText(_ media: EngineCustomMedia, album: String?, playlist: String?) -> String {
+    switch media {
+    case let media as TelegramMediaPlumaTrack:
+        return [media.track.performer, media.track.title].filter { !$0.isEmpty }.joined(separator: " — ")
+    case let media as TelegramMediaPlumaAlbum:
+        return [album, media.album.title].compactMap { $0 }.joined(separator: ": ")
+    case let media as TelegramMediaPlumaPlaylist:
+        return [playlist, media.playlist.title].compactMap { $0 }.joined(separator: ": ")
+    default:
+        return ""
+    }
+}
+
 func declarePlumaMusicEncodables() {
     declareEncodable(TelegramMediaPlumaTrack.self, f: { TelegramMediaPlumaTrack(decoder: $0) })
     declareEncodable(TelegramMediaPlumaAlbum.self, f: { TelegramMediaPlumaAlbum(decoder: $0) })
     declareEncodable(TelegramMediaPlumaPlaylist.self, f: { TelegramMediaPlumaPlaylist(decoder: $0) })
+}
+
+/// What the server is given to send the media: the ids alone, it makes the snapshot itself.
+func plumaApiInputMedia(_ media: PlumaMusicMedia) -> Api.InputMedia? {
+    switch media {
+    case let media as TelegramMediaPlumaTrack:
+        return .inputMediaPlumaTrack(.init(flags: media.startTimestamp != nil ? (1 << 0) : 0, id: media.track.id, startTs: media.startTimestamp))
+    case let media as TelegramMediaPlumaAlbum:
+        return .inputMediaPlumaAlbum(.init(id: media.album.id))
+    case let media as TelegramMediaPlumaPlaylist:
+        return .inputMediaPlumaPlaylist(.init(playlist: media.playlist.apiInput))
+    default:
+        return nil
+    }
+}
+
+/// The media of a forwarded message as it shows until the server's answer: with the moment the forward sets
+/// (`messages.forwardMessages`, video_timestamp), when it sets one.
+func plumaForwardedMedia(_ media: Media, attributes: [MessageAttribute]) -> Media {
+    guard let track = media as? TelegramMediaPlumaTrack, let attribute = attributes.first(where: { $0 is ForwardVideoTimestampAttribute }) as? ForwardVideoTimestampAttribute else {
+        return media
+    }
+    return TelegramMediaPlumaTrack(track: track.track, startTimestamp: attribute.timestamp)
 }
 
 extension TelegramMediaPlumaTrack {

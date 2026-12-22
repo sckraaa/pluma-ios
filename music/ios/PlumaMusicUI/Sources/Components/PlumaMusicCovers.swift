@@ -38,22 +38,48 @@ final class PlumaMusicCovers {
         let cache = self.cache
         let key = self.key(image, pixelSide: pixelSide)
         let reference = ImageMediaReference.standalone(media: image).resourceReference(representation.resource)
-        return Signal { subscriber in
-            let fetch = engine.resources.fetch(reference: reference, userLocation: .other, userContentType: .image).startStrict()
-            let data = (engine.resources.data(resource: EngineMediaResource(representation.resource))
-            |> filter { $0.isComplete }
-            |> take(1)
-            |> deliverOn(Queue.concurrentDefaultQueue())).startStrict(next: { data in
-                if let bytes = try? Data(contentsOf: URL(fileURLWithPath: data.path)), let decoded = decodeUntrustedImage(bytes, fillingPixelSize: CGSize(width: pixelSide, height: pixelSide)) {
-                    let result = UIImage(cgImage: decoded)
-                    cache.setObject(result, forKey: key, cost: decoded.bytesPerRow * decoded.height)
+        func decode(_ bytes: Data?) -> UIImage? {
+            guard let bytes, let decoded = decodeUntrustedImage(bytes, fillingPixelSize: CGSize(width: pixelSide, height: pixelSide)) else {
+                return nil
+            }
+            let result = UIImage(cgImage: decoded)
+            cache.setObject(result, forKey: key, cost: decoded.bytesPerRow * decoded.height)
+            return result
+        }
+        // The value and the end of it come from one block: a queue that runs several at once may turn them round.
+        func decoded(_ read: @escaping () -> Data?) -> Signal<UIImage, NoError> {
+            return (Signal { subscriber in
+                if let result = decode(read()) {
                     subscriber.putNext(result)
                 }
                 subscriber.putCompletion()
+                return EmptyDisposable
+            }) |> runOn(Queue.concurrentDefaultQueue())
+        }
+        if let local = representation.resource as? LocalFileReferenceMediaResource {
+            // The picture of a downloaded track: the media cache needs no copy of it.
+            return decoded {
+                return try? Data(contentsOf: URL(fileURLWithPath: local.localFilePath))
+            }
+        }
+        return Signal { subscriber in
+            // The data is waited for before the fetch begins: one that ends at once would be missed.
+            let data = (engine.resources.data(resource: EngineMediaResource(representation.resource))
+            |> filter { $0.isComplete }
+            |> take(1)
+            |> mapToSignal { data in
+                return decoded {
+                    return data.read()
+                }
+            }).startStrict(next: { result in
+                subscriber.putNext(result)
+            }, completed: {
+                subscriber.putCompletion()
             })
+            let fetch = engine.resources.fetch(reference: reference, userLocation: .other, userContentType: .image).startStrict()
             return ActionDisposable {
-                fetch.dispose()
                 data.dispose()
+                fetch.dispose()
             }
         }
     }
@@ -121,6 +147,16 @@ struct PlumaMusicCover: View {
     let kind: PlumaMusicCoverKind
     let side: CGFloat
     var radius: CGFloat = PlumaMusicTheme.cardRadius
+    /// Without the hairline and the symbol: a picture that is a background.
+    var isPlain = false
+
+    private struct Picture: Equatable {
+        let image: TelegramMediaImage?
+
+        static func ==(lhs: Picture, rhs: Picture) -> Bool {
+            return lhs.image?.imageId == rhs.image?.imageId
+        }
+    }
 
     private var shape: RoundedRectangle {
         return RoundedRectangle(cornerRadius: self.kind == .artist ? self.side / 2.0 : self.radius, style: self.kind == .artist ? .circular : .continuous)
@@ -135,7 +171,7 @@ struct PlumaMusicCover: View {
             self.model.theme.fill
             if let picture = self.loader.image {
                 Image(uiImage: picture).resizable().scaledToFill()
-            } else {
+            } else if !self.isPlain {
                 Image(systemName: self.kind.symbol)
                 .font(.system(size: self.side * 0.34, weight: .semibold))
                 .foregroundColor(self.model.theme.tertiary)
@@ -143,13 +179,14 @@ struct PlumaMusicCover: View {
         }
         .frame(width: self.side, height: self.side)
         .clipShape(self.shape)
-        .overlay(self.shape.strokeBorder(self.model.theme.pictureBorder, lineWidth: UIScreenPixel))
+        .overlay(self.shape.strokeBorder(self.model.theme.pictureBorder, lineWidth: self.isPlain ? 0.0 : UIScreenPixel))
         .accessibilityHidden(true)
         .onAppear {
             self.load(self.image)
         }
-        .onChange(of: self.image?.imageId) { _ in
-            self.load(self.image)
+        .onChange(of: Picture(image: self.image)) { picture in
+            // What the closure has of the view itself is from before the change.
+            self.load(picture.image)
         }
     }
 }

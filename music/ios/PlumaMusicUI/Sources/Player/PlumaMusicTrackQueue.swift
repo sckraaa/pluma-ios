@@ -4,6 +4,7 @@ import TelegramCore
 import TelegramUIPreferences
 import AccountContext
 import PeerMessagesMediaPlaylist
+import PlumaMusicPlayback
 import PlumaMusicSupport
 
 /// The identity of a queue of the section: two of them are never the same playlist, whatever they begin with. The app's
@@ -11,12 +12,15 @@ import PlumaMusicSupport
 struct PlumaMusicTrackQueueId: SharedMediaPlaylistId {
     let token: Int
     let accountPeerId: EnginePeer.Id
+    /// A track that is only being tried for its moment (PlumaMusicPlayer.tryMoment).
+    let isPreview: Bool
 
     private static let nextToken = Atomic<Int>(value: 0)
 
-    init(accountPeerId: EnginePeer.Id) {
+    init(accountPeerId: EnginePeer.Id, isPreview: Bool) {
         self.token = PlumaMusicTrackQueueId.nextToken.modify { $0 + 1 }
         self.accountPeerId = accountPeerId
+        self.isPreview = isPreview
     }
 
     func isEqual(to: SharedMediaPlaylistId) -> Bool {
@@ -27,28 +31,6 @@ struct PlumaMusicTrackQueueId: SharedMediaPlaylistId {
             return to == .savedMusic(self.accountPeerId)
         }
         return false
-    }
-}
-
-private struct PlumaMusicWaitingItemStableId: Hashable {
-    let messageId: Int32
-}
-
-/// The current track while the server gets its recording ready: everything but the sound.
-final class PlumaMusicWaitingItem: SharedMediaPlaylistWaitingItem {
-    let id: SharedMediaPlaylistItemId
-    let stableId: AnyHashable
-    let playbackData: SharedMediaPlaybackData? = nil
-    let displayData: SharedMediaPlaybackDisplayData?
-    let duration: Double
-    let cover: TelegramMediaImage?
-
-    init(message: EngineRawMessage, track: PlumaMusicTrack) {
-        self.id = PeerMessagesMediaPlaylistItemId(messageId: message.id, messageIndex: message.index)
-        self.stableId = PlumaMusicWaitingItemStableId(messageId: message.id.id)
-        self.displayData = MessageMediaPlaylistItem(message: message, isSavedMusic: false).displayData
-        self.duration = Double(track.duration)
-        self.cover = track.cover
     }
 }
 
@@ -84,6 +66,24 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
 
     /// The rest of the list the queue was made of, while it is being read.
     let extensionDisposable = MetaDisposable()
+    var isExtending = false
+
+    /// When the list is over, music like it goes on (the radio of its last track).
+    var goesOnAlike = false {
+        didSet {
+            if self.goesOnAlike != oldValue {
+                self.extendAlikeIfNeeded()
+            }
+        }
+    }
+    private var alikeSeed: Int64?
+    private let alikeDisposable = MetaDisposable()
+
+    /// The queue as it is now, for the player's own list.
+    private let queuePromise = ValuePromise<PlumaMusicQueue?>(nil, ignoreRepeated: true)
+    var queueSignal: Signal<PlumaMusicQueue?, NoError> {
+        return self.queuePromise.get()
+    }
 
     /// A track the player had to give up.
     var trackFailed: ((PlumaMusicTrack, PlumaMusicError) -> Void)?
@@ -100,9 +100,12 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
 
     private let messagesPromise = Promise<([EngineRawMessage], Int32, Bool)>()
 
-    init(context: AccountContext, requests: PlumaMusicRequests, queue: PlumaMusicQueue) {
+    private let isPreview: Bool
+
+    init(context: AccountContext, requests: PlumaMusicRequests, queue: PlumaMusicQueue, isPreview: Bool) {
         assert(Queue.mainQueue().isCurrent())
-        self.id = PlumaMusicTrackQueueId(accountPeerId: context.account.peerId)
+        self.id = PlumaMusicTrackQueueId(accountPeerId: context.account.peerId, isPreview: isPreview)
+        self.isPreview = isPreview
         self.accountPeerId = context.account.peerId
         self.engine = context.engine
         self.requests = requests
@@ -118,6 +121,7 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
 
     deinit {
         self.extensionDisposable.dispose()
+        self.alikeDisposable.dispose()
         self.loadDisposable.dispose()
         self.nextDisposable.dispose()
         self.nextFetchDisposable.dispose()
@@ -127,7 +131,7 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
 
     /// The app's player opens its list of the queue by this.
     var location: SharedMediaPlaylistLocation {
-        return PeerMessagesPlaylistLocation.custom(messages: self.messagesPromise.get(), canReorder: false, at: self.messageId(self.queue.current), loadMore: nil, hidePanel: false)
+        return PeerMessagesPlaylistLocation.custom(messages: self.messagesPromise.get(), canReorder: false, at: self.messageId(self.queue.current), loadMore: nil, hidePanel: self.isPreview)
     }
 
     var looping: MusicPlaybackSettingsLooping {
@@ -178,11 +182,6 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
         return self.queue.entry(messageId: messageId.id)
     }
 
-    /// The track of an item of the app's player.
-    func trackId(item: SharedMediaPlaylistItem) -> Int64? {
-        return (item.id as? PeerMessagesMediaPlaylistItemId).flatMap { self.entry(messageId: $0.messageId) }?.track.id
-    }
-
     func contains(messageId: EngineMessage.Id) -> Bool {
         return self.entry(messageId: messageId) != nil
     }
@@ -211,6 +210,19 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
         self.queueUpdated()
     }
 
+    func remove(trackId: Int64) {
+        self.queue.remove(trackId: trackId)
+        self.updateMessages()
+        self.queueUpdated()
+    }
+
+    /// Moves a track of those still to play, by their places among them.
+    func moveUpcoming(from: Int, to: Int) {
+        self.queue.moveUpcoming(from: from, to: to)
+        self.updateMessages()
+        self.queueUpdated()
+    }
+
     func addToEnd(_ tracks: [PlumaMusicTrack]) {
         self.queue.addToEnd(tracks)
         self.updateMessages()
@@ -218,6 +230,25 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
     }
 
     // MARK: Loading
+
+    /// Asks for more of the same kind while the last track plays, so that it comes without a break.
+    private func extendAlikeIfNeeded() {
+        guard self.goesOnAlike, !self.isPreview, !self.isExtending, self.queue.looping == .none, self.queue.next == nil, let last = self.queue.last else {
+            return
+        }
+        if self.alikeSeed == last.track.id {
+            return
+        }
+        self.alikeSeed = last.track.id
+        // No answer, no music to go on with: the queue ends, as it does without this.
+        self.alikeDisposable.set((self.requests.radio(seed: .track(last.track.id), limit: 30)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] tracks in
+            guard let self, self.goesOnAlike else {
+                return
+            }
+            self.extend(with: tracks.filter { !$0.isUnavailable })
+        }))
+    }
 
     private func moved(failure: Failure) {
         self.playedToEnd = false
@@ -233,23 +264,29 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
             self.loadNext()
             return
         }
+        if let file = self.engine.plumaMusicOffline.file(trackId: entry.track.id) {
+            self.loadDisposable.set(nil)
+            self.received(file, track: entry.track)
+            self.loadNext()
+            return
+        }
         // Nothing is read ahead while the person waits for this one.
         self.nextDisposable.set(nil)
         self.nextFetchDisposable.set(nil)
-        self.loadDisposable.set((plumaMusicTrackFile(requests: self.requests, trackId: entry.track.id)
+        self.loadDisposable.set((self.requests.preparedTrackFile(id: entry.track.id)
         |> deliverOnMainQueue).startStrict(next: { [weak self] file in
             guard let self else {
                 return
             }
-            self.received(file, track: entry.track)
+            self.received(entry.track.playableFile(file.file), track: entry.track)
             self.loadNext()
         }, error: { [weak self] error in
             self?.failed(entry: entry, error: error, failure: failure)
         }))
     }
 
-    private func received(_ file: PlumaMusicTrackFile, track: PlumaMusicTrack) {
-        self.files[track.id] = plumaMusicPlayableFile(file.file, track: track)
+    private func received(_ file: TelegramMediaFile, track: PlumaMusicTrack) {
+        self.files[track.id] = file
         self.updateMessages()
         self.updateState()
     }
@@ -277,13 +314,18 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
             self.fetchNext()
             return
         }
+        if let file = self.engine.plumaMusicOffline.file(trackId: next.track.id) {
+            self.nextDisposable.set(nil)
+            self.received(file, track: next.track)
+            return
+        }
         // A failure here is nobody's yet: the queue asks again when it comes to the track.
-        self.nextDisposable.set((plumaMusicTrackFile(requests: self.requests, trackId: next.track.id)
+        self.nextDisposable.set((self.requests.preparedTrackFile(id: next.track.id)
         |> deliverOnMainQueue).startStrict(next: { [weak self] file in
             guard let self else {
                 return
             }
-            self.received(file, track: next.track)
+            self.received(next.track.playableFile(file.file), track: next.track)
             self.fetchNext()
         }))
     }
@@ -336,6 +378,8 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
     }
 
     private func updateState() {
+        self.queuePromise.set(self.queue)
+        self.extendAlikeIfNeeded()
         let current = self.queue.current
         let isReady = self.files[current.track.id] != nil
         // The app's player takes `previousItem` for what "next" goes to: in a chat the next track is an earlier message. Its
@@ -346,9 +390,9 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
     private func item(_ entry: PlumaMusicQueue.Entry) -> SharedMediaPlaylistItem {
         let message = self.message(entry)
         if self.files[entry.track.id] != nil {
-            return MessageMediaPlaylistItem(message: message, isSavedMusic: false)
+            return MessageMediaPlaylistItem(message: message, isSavedMusic: false, plumaTrack: entry.track)
         }
-        return PlumaMusicWaitingItem(message: message, track: entry.track)
+        return PlumaMusicWaitingItem(message: message, track: entry.track, displayData: MessageMediaPlaylistItem(message: message, isSavedMusic: false).displayData)
     }
 
     private func updateMessages() {
@@ -356,56 +400,14 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
         self.messagesPromise.set(.single((messages, Int32(messages.count), false)))
     }
 
-    private func messageId(_ entry: PlumaMusicQueue.Entry) -> EngineMessage.Id {
+    func messageId(_ entry: PlumaMusicQueue.Entry) -> EngineMessage.Id {
         return EngineMessage.Id(peerId: self.accountPeerId, namespace: Namespaces.Message.Local, id: entry.messageId)
     }
 
     /// A message around the track, as upstream has one for a profile's music (PeerMessagesPlaylistLocation.savedMusic).
     /// Without the document yet it is only to be shown.
     private func message(_ entry: PlumaMusicQueue.Entry) -> EngineRawMessage {
-        let file = self.files[entry.track.id] ?? plumaMusicPlaceholderFile(track: entry.track)
+        let file = self.files[entry.track.id] ?? entry.track.placeholderFile
         return EngineRawMessage(stableId: UInt32(entry.messageId), stableVersion: 0, id: self.messageId(entry), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 0, flags: [], tags: [.music], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: "", attributes: [], media: [file], peers: EngineSimpleDictionary(), associatedMessages: EngineSimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
     }
-}
-
-/// The track's document, asked for until the server has the recording (PlumaMusicWaiting).
-func plumaMusicTrackFile(requests: PlumaMusicRequests, trackId: Int64) -> Signal<PlumaMusicTrackFile, PlumaMusicError> {
-    func attempt(_ waiting: PlumaMusicWaiting) -> Signal<PlumaMusicTrackFile, PlumaMusicError> {
-        return requests.trackFile(id: trackId)
-        |> `catch` { error -> Signal<PlumaMusicTrackFile, PlumaMusicError> in
-            var waiting = waiting
-            switch waiting.decide(error: error, now: CFAbsoluteTimeGetCurrent()) {
-            case let .retry(after):
-                return .complete()
-                |> delay(after, queue: Queue.concurrentDefaultQueue())
-                |> then(attempt(waiting))
-            case let .fail(error):
-                return .fail(error)
-            }
-        }
-    }
-    return Signal { subscriber in
-        return attempt(PlumaMusicWaiting(startTime: CFAbsoluteTimeGetCurrent())).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
-    }
-}
-
-private func plumaMusicAttributes(track: PlumaMusicTrack, duration: Int?) -> [TelegramMediaFileAttribute] {
-    return [.Audio(isVoice: false, duration: duration ?? Int(track.duration), title: track.title, performer: track.performer, waveform: nil)]
-}
-
-/// The document with the catalog's names and cover, whatever is written in the recording itself.
-private func plumaMusicPlayableFile(_ file: TelegramMediaFile, track: PlumaMusicTrack) -> TelegramMediaFile {
-    let other = file.attributes.filter { attribute in
-        if case .Audio = attribute {
-            return false
-        }
-        return true
-    }
-    return file
-    .withUpdatedAttributes(other + plumaMusicAttributes(track: track, duration: file.duration.flatMap { $0 >= 1.0 ? Int($0) : nil }))
-    .withUpdatedPreviewRepresentations(track.cover?.representations ?? [])
-}
-
-private func plumaMusicPlaceholderFile(track: PlumaMusicTrack) -> TelegramMediaFile {
-    return TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: track.id), partialReference: nil, resource: EmptyMediaResource(), previewRepresentations: track.cover?.representations ?? [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "audio/mp4", size: nil, attributes: plumaMusicAttributes(track: track, duration: nil), alternativeRepresentations: [])
 }

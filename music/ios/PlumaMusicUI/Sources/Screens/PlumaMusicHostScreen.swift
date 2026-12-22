@@ -38,7 +38,7 @@ class PlumaMusicHostScreen: ViewController {
                 self.navigationBar?.updatePresentationData(NavigationBarPresentationData(presentationData: presentationData), transition: .immediate)
             }
             if self.isNodeLoaded {
-                self.displayNode.backgroundColor = presentationData.theme.list.plainBackgroundColor
+                self.displayNode.backgroundColor = self.backgroundColor(presentationData.theme)
                 self.updateInterfaceStyle(presentationData)
             }
             self.presentationDataUpdated(presentationData)
@@ -62,6 +62,10 @@ class PlumaMusicHostScreen: ViewController {
     func presentationDataUpdated(_ presentationData: PresentationData) {
     }
 
+    func backgroundColor(_ theme: PresentationTheme) -> UIColor {
+        return theme.list.plainBackgroundColor
+    }
+
     private func updateInterfaceStyle(_ presentationData: PresentationData) {
         // The menus and the keyboard of the section follow the app's theme, not the system's.
         self.hostingController.overrideUserInterfaceStyle = presentationData.theme.overallDarkAppearance ? .dark : .light
@@ -70,7 +74,7 @@ class PlumaMusicHostScreen: ViewController {
     override func loadDisplayNode() {
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
         self.displayNode = ASDisplayNode()
-        self.displayNode.backgroundColor = presentationData.theme.list.plainBackgroundColor
+        self.displayNode.backgroundColor = self.backgroundColor(presentationData.theme)
 
         self.updateInterfaceStyle(presentationData)
         self.hostingController.rootView = AnyView(PlumaMusicHostRoot(content: self.makeContent()).environmentObject(self.model).ignoresSafeArea())
@@ -104,6 +108,7 @@ class PlumaMusicHostScreen: ViewController {
         if self.model.size != layout.size {
             self.model.size = layout.size
         }
+        self.model.origin = self.displayNode.view.convert(CGPoint(), to: nil).y
         transition.updateFrame(view: self.hostingController.view, frame: CGRect(origin: CGPoint(), size: layout.size))
     }
 

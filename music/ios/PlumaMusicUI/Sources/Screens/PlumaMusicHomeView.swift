@@ -226,6 +226,9 @@ private struct PlumaMusicPickCard: View {
 
     private static let size = CGSize(width: 320.0, height: 200.0)
     private static let ink = Color.black.opacity(0.86)
+    /// The texts keep to the left of the card and the covers to the right, with room between them however the covers lean.
+    private static let textWidth: CGFloat = 138.0
+    private static let picturesLeft: CGFloat = 176.0
 
     private var caption: String {
         switch self.pick {
@@ -290,19 +293,19 @@ private struct PlumaMusicPickCard: View {
             ZStack {
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                     let place = Double(index) - Double(tracks.count - 1) / 2.0
-                    PlumaMusicCover(image: track.cover, kind: .track, side: 88.0, radius: 12.0)
+                    PlumaMusicCover(image: track.cover, kind: .track, side: 80.0, radius: 12.0)
                     .shadow(color: .black.opacity(0.35), radius: 10.0, y: 6.0)
                     .rotationEffect(.degrees(place * 11.0 + 4.0), anchor: .bottom)
-                    .offset(x: CGFloat(place) * 26.0, y: place == 0.0 ? -8.0 : 0.0)
+                    .offset(x: CGFloat(place) * 20.0, y: place == 0.0 ? -8.0 : 0.0)
                     .zIndex(place == 0.0 ? 2.0 : 1.0)
                 }
             }
-            .frame(width: 140.0, height: 120.0)
+            .frame(width: 126.0, height: 120.0)
         case let .newAlbum(album), let .recentAlbum(album):
-            PlumaMusicCover(image: album.cover, kind: .album, side: 112.0, radius: 14.0)
+            PlumaMusicCover(image: album.cover, kind: .album, side: 106.0, radius: 14.0)
             .shadow(color: .black.opacity(0.35), radius: 14.0, y: 8.0)
             .rotationEffect(.degrees(6.0))
-            .frame(width: 140.0, height: 120.0)
+            .frame(width: 126.0, height: 120.0)
         }
     }
 
@@ -319,13 +322,14 @@ private struct PlumaMusicPickCard: View {
                         }
                     }
                     .frame(width: size.width, height: size.height)
-                    self.pictures.offset(x: 176.0, y: 22.0)
+                    self.pictures.offset(x: PlumaMusicPickCard.picturesLeft, y: 22.0)
                     VStack(alignment: .leading, spacing: 3.0) {
                         Text(self.caption.uppercased()).font(.system(size: 11.0, weight: .bold)).foregroundColor(.black.opacity(0.55)).lineLimit(1).minimumScaleFactor(0.7)
                         Text(self.title).font(.system(size: 24.0, weight: .bold)).foregroundColor(PlumaMusicPickCard.ink).lineLimit(2).minimumScaleFactor(0.7)
                         Text(self.subtitle).font(.system(size: 14.0)).foregroundColor(.black.opacity(0.62)).lineLimit(2)
                     }
-                    .frame(width: 136.0, alignment: .leading)
+                    .frame(width: PlumaMusicPickCard.textWidth, alignment: .leading)
+                    .clipped()
                     .padding(20.0)
                 }
                 .frame(width: size.width, height: size.height)

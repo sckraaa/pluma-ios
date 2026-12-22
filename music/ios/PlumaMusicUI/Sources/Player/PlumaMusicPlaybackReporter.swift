@@ -4,51 +4,55 @@ import SwiftSignalKit
 import TelegramCore
 import AccountContext
 import UniversalMediaPlayer
+import PlumaMusicPlayback
 import PlumaMusicSupport
 
-/// Tells the server what plays of one queue (PlumaMusicPlaybackReports). It lives by its own subscription until the
-/// queue is over, so that the stop is sent whoever closed the player.
+/// Tells the server what the app's player has of the section's tracks (PlumaMusicPlaybackReports), from the section or
+/// from a chat, as long as the account's context lives: the stop is sent whoever closed the player.
 final class PlumaMusicPlaybackReporter {
-    private weak var playlist: PlumaMusicTrackQueue?
-    private let playlistId: SharedMediaPlaylistId
+    private let accountId: AccountRecordId
     private let requests: PlumaMusicRequests
+    /// A track that is only being tried for its moment is not told of (PlumaMusicPreview).
+    private let isPreview: (SharedMediaPlaylistId) -> Bool
 
     private var reports = PlumaMusicPlaybackReports()
-    private var status: (trackId: Int64, status: MediaPlayerStatus)?
+    private var status: (trackId: Int64, playerIndex: Int32, status: MediaPlayerStatus)?
     private var wasPlaying = false
-    private var hasStarted = false
     private var stateDisposable: Disposable?
     private var timer: SwiftSignalKit.Timer?
 
-    static func start(playlist: PlumaMusicTrackQueue, mediaManager: MediaManager, requests: PlumaMusicRequests) {
-        let reporter = PlumaMusicPlaybackReporter(playlist: playlist, requests: requests)
-        reporter.stateDisposable = (mediaManager.musicMediaPlayerState
-        |> deliverOnMainQueue).startStrict(next: { value in
-            reporter.receive(value?.1)
+    init(context: AccountContext, requests: PlumaMusicRequests, isPreview: @escaping (SharedMediaPlaylistId) -> Bool) {
+        self.accountId = context.account.id
+        self.requests = requests
+        self.isPreview = isPreview
+        self.stateDisposable = (context.sharedContext.mediaManager.musicMediaPlayerState
+        |> deliverOnMainQueue).startStrict(next: { [weak self] value in
+            self?.receive(value.flatMap { ($0.0, $0.1) })
         })
     }
 
-    private init(playlist: PlumaMusicTrackQueue, requests: PlumaMusicRequests) {
-        self.playlist = playlist
-        self.playlistId = playlist.id
-        self.requests = requests
+    deinit {
+        self.stateDisposable?.dispose()
+        self.timer?.invalidate()
     }
 
-    private func receive(_ value: SharedMediaPlayerItemPlaybackStateOrLoading?) {
-        guard case let .state(state)? = value, state.playlistId.isEqual(to: self.playlistId), let trackId = self.playlist?.trackId(item: state.item) else {
-            // Before the queue has come to the player, its state is of what was there; a load is between two states.
-            let isLoading: Bool
-            if case .loading? = value {
-                isLoading = true
-            } else {
-                isLoading = false
-            }
-            if self.playlist == nil || (self.hasStarted && !isLoading) {
-                self.finish()
+    private func receive(_ value: (Account, SharedMediaPlayerItemPlaybackStateOrLoading)?) {
+        if case .loading? = value?.1 {
+            // Between two tracks.
+            return
+        }
+        guard let (account, stateOrLoading) = value, account.id == self.accountId, case let .state(state) = stateOrLoading, !self.isPreview(state.playlistId), let trackId = plumaMusicTrack(of: state.item)?.id else {
+            if self.status != nil {
+                self.status = nil
+                self.update()
             }
             return
         }
-        self.hasStarted = true
+        if let status = self.status, status.trackId == trackId, status.playerIndex != state.playerIndex {
+            // The same track, begun anew.
+            self.status = nil
+            self.update()
+        }
         switch state.status.status {
         case .playing:
             self.wasPlaying = true
@@ -60,22 +64,15 @@ final class PlumaMusicPlaybackReporter {
                 self.wasPlaying = false
             }
         }
-        self.status = (trackId, state.status)
+        self.status = (trackId, state.playerIndex, state.status)
         self.update()
     }
 
     private func update() {
         let now = CACurrentMediaTime()
         var playback: PlumaMusicPlaybackReports.Playback?
-        if let (trackId, status) = self.status {
-            var position = status.timestamp
-            if case .playing = status.status, status.generationTimestamp > 0.0 {
-                position += max(0.0, now - status.generationTimestamp) * status.baseRate
-            }
-            if status.duration > 0.0 {
-                position = min(position, status.duration)
-            }
-            playback = PlumaMusicPlaybackReports.Playback(trackId: trackId, position: position, isPlaying: self.wasPlaying)
+        if let (trackId, _, status) = self.status {
+            playback = PlumaMusicPlaybackReports.Playback(trackId: trackId, position: status.position(at: now), isPlaying: self.wasPlaying)
         }
         for report in self.reports.update(playback, now: now) {
             self.send(report)
@@ -107,14 +104,5 @@ final class PlumaMusicPlaybackReporter {
             self.reports.refused(retryAfter: Double(seconds), now: now)
             self.schedule(now: now)
         })
-    }
-
-    private func finish() {
-        self.status = nil
-        self.update()
-        self.timer?.invalidate()
-        self.timer = nil
-        self.stateDisposable?.dispose()
-        self.stateDisposable = nil
     }
 }

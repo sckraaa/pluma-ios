@@ -8,6 +8,7 @@ import TelegramUIPreferences
 import AccountContext
 import UniversalMediaPlayer
 import PeerMessagesMediaPlaylist
+import PlumaMusicPlayback
 import PlumaMusicSupport
 
 /// What the app's music player has now, of the section or not: the section's bar over the tabs shows it, as the chat
@@ -18,6 +19,8 @@ final class PlumaMusicNowPlaying: ObservableObject {
         let account: Account
         let title: String
         let performer: String
+        /// The track of the section it is, with the catalog's cover.
+        let track: PlumaMusicTrack?
         let isWaiting: Bool
         let isPlaying: Bool
     }
@@ -50,7 +53,7 @@ final class PlumaMusicNowPlaying: ObservableObject {
             case let .buffering(_, whilePlaying, _, _):
                 (isWaiting, isPlaying) = (whilePlaying, whilePlaying)
             }
-            return .single(Item(state: state, account: account, title: title ?? "", performer: performer ?? "", isWaiting: isWaiting, isPlaying: isPlaying))
+            return .single(Item(state: state, account: account, title: title ?? "", performer: performer ?? "", track: plumaMusicTrack(of: state.item), isWaiting: isWaiting, isPlaying: isPlaying))
         }
         |> distinctUntilChanged(isEqual: { lhs, rhs in
             guard let lhs, let rhs else {
@@ -76,8 +79,8 @@ final class PlumaMusicNowPlaying: ObservableObject {
         self.context.sharedContext.mediaManager.playlistControl(.next, type: .music)
     }
 
-    /// The app's big player, as the panel over the chat list opens it (MediaPlaybackHeaderPanelComponent). The section's
-    /// own look of it is task 149.
+    /// The full player, as the panel over the chat list opens it (MediaPlaybackHeaderPanelComponent): the section's own for
+    /// its tracks (PlumaMusic.makePlayer), the app's for any other music.
     func openPlayer(from controller: ViewController?) {
         guard let item = self.item, let controller, let id = item.state.item.id as? PeerMessagesMediaPlaylistItemId, let location = item.state.playlistLocation as? PeerMessagesPlaylistLocation else {
             return
@@ -109,8 +112,8 @@ struct PlumaMusicMiniPlayer: View {
                     self.player.openPlayer(from: self.model.controller)
                 } label: {
                     HStack(spacing: 10.0) {
-                        if let waiting = item.state.item as? PlumaMusicWaitingItem {
-                            PlumaMusicCover(image: waiting.cover, kind: .track, side: 36.0, radius: PlumaMusicTheme.pictureRadius)
+                        if let track = item.track {
+                            PlumaMusicCover(image: track.cover, kind: .track, side: 36.0, radius: PlumaMusicTheme.pictureRadius)
                         } else {
                             PlumaMusicPlayerArt(model: self.model, item: item.state.item, side: 36.0, radius: PlumaMusicTheme.pictureRadius).frame(width: 36.0, height: 36.0)
                         }

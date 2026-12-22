@@ -32,7 +32,7 @@ private final class UndeclaredMedia: Media {
     }
 }
 
-private enum MusicApi {
+enum MusicApi {
     static func photo(id: Int64) -> Api.Photo {
         return .photo(.init(flags: 0, id: id, accessHash: 7, fileReference: Buffer(data: Data([1, 2])), date: 1, sizes: [
             .photoSize(.init(type: "m", w: 320, h: 320, size: 1000))
@@ -612,5 +612,39 @@ final class PlumaMusicRequestsTests: StateSyncTestCase {
         XCTAssertEqual(PlumaMusicRadioSeed.track(5).number, 5)
         XCTAssertEqual(PlumaMusicRadioSeed.artist(5).number, -5)
         XCTAssertEqual(PlumaMusicRadioSeed.playlist(5).number, -1_000_000_000_005)
+    }
+
+    func testLyrics() throws {
+        self.server.on("plumaMusic.getLyrics", .result(Api.plumaMusic.Lyrics.lyrics(.init(flags: 1, lines: [
+            .plumaMusicLyricsLine(.init(flags: 1, timeMs: 1500, text: "One")),
+            .plumaMusicLyricsLine(.init(flags: 1, timeMs: 4000, text: "Two"))
+        ]))))
+        let lyrics = try XCTUnwrap(self.answer(self.requests.lyrics(trackId: 11)).get())
+        XCTAssertEqual(lyrics, PlumaMusicLyrics(isSynced: true, lines: [.init(time: 1.5, text: "One"), .init(time: 4.0, text: "Two")]))
+        XCTAssertNil(lyrics.line(at: 1.4))
+        XCTAssertEqual(lyrics.line(at: 1.5), 0)
+        XCTAssertEqual(lyrics.line(at: 3.9), 0)
+        XCTAssertEqual(lyrics.line(at: 100.0), 1)
+        // A text without times is sung nowhere, whatever stands in its lines.
+        self.server.on("plumaMusic.getLyrics", .result(Api.plumaMusic.Lyrics.lyrics(.init(flags: 0, lines: [.plumaMusicLyricsLine(.init(flags: 1, timeMs: 1500, text: "One"))]))))
+        let plain = try XCTUnwrap(self.answer(self.requests.lyrics(trackId: 11)).get())
+        XCTAssertFalse(plain.isSynced)
+        XCTAssertNil(plain.line(at: 10.0))
+    }
+
+    // A clip is the track's too, by another method: its reference is asked for again there.
+    func testAClipIsAskedForAgainByTheTrack() throws {
+        func document(id: Int64, reference: UInt8) -> ScriptedAnswer {
+            return .result(Api.Document.document(.init(flags: 0, id: id, accessHash: 9, fileReference: Buffer(data: Data([reference])), date: 1, mimeType: "video/mp4", size: 5000, thumbs: nil, videoThumbs: nil, dcId: 1, attributes: [])))
+        }
+        self.server.on("plumaMusic.getTrackClip", document(id: 81, reference: 1))
+        let clip = try XCTUnwrap(self.answer(self.requests.preparedTrackClip(id: 11)).get())
+        self.server.on("plumaMusic.getTrackClip", document(id: 81, reference: 2))
+        let updated = try XCTUnwrap(self.answer(self.revalidate(clip, resource: clip.resource)).get())
+        XCTAssertEqual((updated.updatedResource as? CloudDocumentMediaResource)?.fileReference, Data([2]))
+        self.server.on("plumaMusic.getTrackClip", document(id: 82, reference: 1))
+        guard case .failure = self.answer(self.revalidate(clip, resource: clip.resource)) else {
+            return XCTFail("another video goes on in the place of this one")
+        }
     }
 }

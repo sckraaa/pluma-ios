@@ -47,6 +47,52 @@ public struct PlumaMusicQueue: Equatable {
         return self.index(after: self.currentIndex, by: -1).map { self.entries[$0] }
     }
 
+    /// The last one in the order they play.
+    public var last: Entry? {
+        return self.sequence.last.map { self.entries[$0] }
+    }
+
+    /// What is still to play, in its order.
+    public var upcoming: [Entry] {
+        let sequence = self.sequence
+        guard let position = sequence.firstIndex(of: self.currentIndex) else {
+            return []
+        }
+        return sequence[(position + 1)...].map { self.entries[$0] }
+    }
+
+    /// Takes a track out; the current one stays.
+    public mutating func remove(trackId: Int64) {
+        guard trackId != self.current.track.id else {
+            return
+        }
+        self.rearrange { $0.filter { $0.track.id != trackId } }
+    }
+
+    /// Moves a track of `upcoming` from one place to another, both places before the move.
+    public mutating func moveUpcoming(from: Int, to: Int) {
+        let upcoming = self.upcoming
+        guard upcoming.indices.contains(from), to >= 0, to <= upcoming.count else {
+            return
+        }
+        self.rearrange { entries in
+            let start = entries.count - upcoming.count
+            var entries = entries
+            let entry = entries.remove(at: start + from)
+            entries.insert(entry, at: start + (to > from ? to - 1 : to))
+            return entries
+        }
+    }
+
+    /// Changes the list in the order it plays, whatever the order is; the current track stays the current one.
+    private mutating func rearrange(_ f: ([Entry]) -> [Entry]) {
+        let current = self.current
+        let play = f(self.sequence.map { self.entries[$0] })
+        self.entries = self.order == .reversed ? play.reversed() : play
+        self.currentIndex = self.entries.firstIndex(of: current) ?? 0
+        self.shuffled = self.order == .random ? Array(self.entries.indices) : []
+    }
+
     public func entry(messageId: Int32) -> Entry? {
         return self.entries.first(where: { $0.messageId == messageId })
     }

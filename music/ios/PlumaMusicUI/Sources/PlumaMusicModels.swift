@@ -223,8 +223,12 @@ final class PlumaMusicValue<Value: Equatable>: ObservableObject {
     private let disposable = MetaDisposable()
     private var changedDisposable: Disposable?
 
-    init(changed: Signal<Void, NoError>? = nil, fetch: @escaping () -> Signal<Value, PlumaMusicError>) {
+    /// `initial`: what the device has, shown until the server answers.
+    init(initial: Value? = nil, changed: Signal<Void, NoError>? = nil, fetch: @escaping () -> Signal<Value, PlumaMusicError>) {
         self.fetch = fetch
+        if let initial {
+            self._state = Published(initialValue: .ready(initial))
+        }
         self.reload()
         if let changed {
             self.changedDisposable = (changed

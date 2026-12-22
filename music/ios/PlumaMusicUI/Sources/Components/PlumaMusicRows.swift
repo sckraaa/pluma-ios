@@ -184,6 +184,19 @@ struct PlumaMusicTrackMenu: View {
         } label: {
             Label(strings.Pluma_Music_AddToPlaylist, systemImage: "music.note.list")
         }
+        let download = model.offline.status(trackId: track.id)
+        if !track.isUnavailable || download != nil {
+            Button {
+                model.toggleDownload(track)
+            } label: {
+                Label(model.downloadTitle(download), systemImage: download.flatMap { $0.isReady ? "trash" : ($0.isFailed ? nil : "xmark") } ?? "arrow.down.circle")
+            }
+        }
+        Button {
+            model.share(TelegramMediaPlumaTrack(track: track, startTimestamp: nil))
+        } label: {
+            Label(strings.Pluma_Music_SendToChat, systemImage: "arrowshape.turn.up.right")
+        }
         if let remove = self.remove {
             Button(role: .destructive, action: remove) {
                 Label(strings.Pluma_Music_RemoveFromPlaylist, systemImage: "minus.circle")
@@ -343,6 +356,9 @@ struct PlumaMusicTrackRow: View {
                         }
                     }
                     Spacer(minLength: 8.0)
+                    if let download = self.model.offline.status(trackId: self.track.id) {
+                        PlumaMusicDownloadSymbol(status: download, color: theme.secondary, readyColor: theme.secondary, size: 13.0).padding(.trailing, 4.0)
+                    }
                     if self.model.saved.contains(.track(self.track.id)) {
                         Image(systemName: "heart.fill").font(.system(size: 12.0)).foregroundColor(theme.accent)
                     }
@@ -491,7 +507,15 @@ struct PlumaMusicLoading<Value: Equatable, Content: View>: View {
     var body: some View {
         switch self.state {
         case .loading:
-            ProgressView().progressViewStyle(.circular).frame(maxWidth: .infinity).padding(.top, 80.0)
+            if self.model.isOffline {
+                // The answer comes when there is a network again; what is on the device plays without it.
+                let strings = self.model.strings
+                PlumaMusicNotice(symbol: "wifi.slash", title: strings.Pluma_Music_OfflineTitle, text: strings.Pluma_Music_OfflineText, action: self.model.offline.tracks.isEmpty ? nil : (strings.Pluma_Music_Downloaded, {
+                    self.model.open(.downloads)
+                }))
+            } else {
+                ProgressView().progressViewStyle(.circular).frame(maxWidth: .infinity).padding(.top, 80.0)
+            }
         case let .failed(error):
             PlumaMusicNotice(error: error, model: self.model, retry: self.retry)
         case let .ready(value):

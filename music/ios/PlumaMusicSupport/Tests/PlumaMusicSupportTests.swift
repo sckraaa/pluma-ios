@@ -132,30 +132,48 @@ final class PlumaMusicQueueTests: XCTestCase {
     }
 }
 
-final class PlumaMusicWaitingTests: XCTestCase {
-    func testPreparingIsAskedAgain() {
-        var waiting = PlumaMusicWaiting(startTime: 100.0)
-        XCTAssertEqual(waiting.decide(error: .preparing, now: 108.0), .retry(after: 1.0))
-        XCTAssertEqual(waiting.decide(error: .preparing, now: 117.0), .retry(after: 2.0))
-        XCTAssertEqual(waiting.decide(error: .limitExceeded(7), now: 118.0), .retry(after: 7.0))
-        // Not for ever.
-        XCTAssertEqual(waiting.decide(error: .preparing, now: 279.0), .fail(.preparing))
+final class PlumaMusicUpcomingTests: XCTestCase {
+    private func queue(_ ids: [Int64], at id: Int64) throws -> PlumaMusicQueue {
+        return try XCTUnwrap(PlumaMusicQueue(tracks: ids.map { track($0) }, startingAt: id))
     }
 
-    func testAGoneTrackIsNotAskedAgain() {
-        var waiting = PlumaMusicWaiting(startTime: 0.0)
-        XCTAssertEqual(waiting.decide(error: .trackUnavailable, now: 1.0), .fail(.trackUnavailable))
-        XCTAssertEqual(waiting.decide(error: .notFound, now: 1.0), .fail(.notFound))
+    private func ids(_ entries: [PlumaMusicQueue.Entry]) -> [Int64] {
+        return entries.map(\.track.id)
     }
 
-    func testAnUnreachableSectionIsGivenUpSoon() {
-        var waiting = PlumaMusicWaiting(startTime: 0.0)
-        XCTAssertEqual(waiting.decide(error: .unavailable, now: 1.0), .retry(after: 2.0))
-        XCTAssertEqual(waiting.decide(error: .unavailable, now: 3.0), .retry(after: 4.0))
-        XCTAssertEqual(waiting.decide(error: .preparing, now: 8.0), .retry(after: 1.0))
-        XCTAssertEqual(waiting.decide(error: .unavailable, now: 9.0), .retry(after: 2.0))
-        XCTAssertEqual(waiting.decide(error: .unavailable, now: 12.0), .retry(after: 4.0))
-        XCTAssertEqual(waiting.decide(error: .unavailable, now: 17.0), .fail(.unavailable))
+    func testUpcomingGoesInTheOrderOfPlayback() throws {
+        var queue = try self.queue([1, 2, 3, 4], at: 2)
+        XCTAssertEqual(self.ids(queue.upcoming), [3, 4])
+        XCTAssertEqual(queue.last?.track.id, 4)
+        queue.setOrder(.reversed)
+        XCTAssertEqual(self.ids(queue.upcoming), [1])
+        queue.setOrder(.random)
+        XCTAssertEqual(Set(self.ids(queue.upcoming)), [1, 3, 4])
+        XCTAssertEqual(self.ids(queue.upcoming).first, queue.next?.track.id)
+    }
+
+    func testATrackIsMovedAndTakenOut() throws {
+        for order in [MusicPlaybackSettingsOrder.regular, .reversed, .random] {
+            var queue = try self.queue([1, 2, 3, 4, 5], at: 3)
+            queue.setOrder(order)
+            let current = queue.current
+            var expected = self.ids(queue.upcoming)
+            // As SwiftUI gives a move: both places before it.
+            queue.moveUpcoming(from: 0, to: expected.count)
+            expected.append(expected.removeFirst())
+            XCTAssertEqual(self.ids(queue.upcoming), expected)
+            queue.moveUpcoming(from: expected.count - 1, to: 0)
+            expected.insert(expected.removeLast(), at: 0)
+            XCTAssertEqual(self.ids(queue.upcoming), expected)
+            queue.moveUpcoming(from: 99, to: 0)
+            XCTAssertEqual(self.ids(queue.upcoming), expected)
+
+            queue.remove(trackId: expected[0])
+            XCTAssertEqual(self.ids(queue.upcoming), Array(expected.dropFirst()))
+            // What plays is not taken out from under the player.
+            queue.remove(trackId: current.track.id)
+            XCTAssertEqual(queue.current, current)
+        }
     }
 }
 

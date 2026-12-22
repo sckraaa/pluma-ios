@@ -4960,7 +4960,10 @@ class MusicTest(unittest.TestCase):
             rel = "PlumaMusicUI/Sources/PlumaMusic.swift"
             self.assertEqual(tree.read(f"{patch.MUSIC_DIR}/{rel}"), (ROOT / "music/ios" / rel).read_text())
             self.assertIn('        "//submodules/TelegramUI/Components/News/NewsFeedSupport",\n'
-                          '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicSupport",\n'
+                          '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicListening",\n'
+                      '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicMessage",\n'
+                      '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicPlayback",\n'
+                      '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicSupport",\n'
                           '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicUI",\n'
                           '        "//submodules/TelegramUI/Components/Stories/StoryContainerScreen",\n',
                           tree.read(patch.TELEGRAM_UI_BUILD))
