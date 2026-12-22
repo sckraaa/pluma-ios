@@ -126,6 +126,16 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual((conf["is_internal_build"], conf["is_appstore_build"]), ("false", "true"))
         self.assertIs(conf["enable_icloud"], False)
 
+    def test_music(self):
+        # The repository's setting: declared to the development server only.
+        self.assertEqual(patch.load_env(ROOT / "config/app.env")["PLUMA_MUSIC"], "dev")
+        self.assertEqual(config().music_version, 0)
+        self.assertEqual(config(server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1").music_version, 1)
+        self.assertEqual(config(app={"PLUMA_MUSIC": "release"}).music_version, 1)
+        for value in ("", "1", "off", "Release"):
+            with self.subTest(value=value), self.assertRaisesRegex(patch.PatchError, "PLUMA_MUSIC"):
+                config(app={"PLUMA_MUSIC": value})
+
     def test_dev_server(self):
         dev = patch.load_env(ROOT / "config/dev/server.env")
         c = config(server_ipv4=dev["PLUMA_SERVER_IPV4"], server_port=dev["PLUMA_SERVER_PORT"],
@@ -2380,6 +2390,86 @@ class UpstreamTest(unittest.TestCase):
             if rel not in core:
                 self.assertEqual((self.root / rel).read_bytes(), data, rel)
 
+    def test_music_core(self):
+        tree, c = self.run_patch()
+        # Every line of the server's file is in the scheme SwiftTL reads, and
+        # nothing of upstream's left it.
+        _, constructors, functions = patch.music_schema.own()
+        scheme = tree.read(patch.API_SCHEME)
+        for line in constructors + functions:
+            self.assertEqual(scheme.splitlines().count(line), 1, line)
+        upstream = self.files[patch.API_SCHEME].decode()
+        self.assertEqual([line for line in scheme.splitlines() if line and line not in constructors + functions],
+                         [line for line in upstream.splitlines() if line])
+        # The rule of the ids is upstream's own: it gives every one of them.
+        for line in upstream.splitlines():
+            m = re.match(r"[\w.]+#([0-9a-f]+) ", line)
+            if m:
+                self.assertEqual(patch.music_schema.line_id(line), int(m.group(1), 16), line)
+        for d, files in patch.music_core_files():
+            self.assertTrue(files)
+            for rel, text in files:
+                self.assertEqual(tree.read(f"{d}/{rel}"), text)
+        # Each edit is needed: without it the check fails.
+        for rel, old, new in patch.MUSIC_CORE_EDITS:
+            with self.subTest(edit=new.strip().splitlines()[0][:60]):
+                text = tree.read(rel)
+                tree.write(rel, text.replace(new, old))
+                with self.assertRaisesRegex(patch.PatchError, "an edit of the Music section"):
+                    patch.verify_music_core(tree)
+                tree.write(rel, text)
+        tree.write(patch.API_SCHEME, scheme.replace(functions[3] + "\n", ""))
+        with self.assertRaisesRegex(patch.PatchError, "1 of Pluma's own lines"):
+            patch.verify_music_core(tree)
+        tree.write(patch.API_SCHEME, scheme)
+        patch.verify_music_core(tree)
+
+    def test_music_is_declared_only_where_it_can_be_shown(self):
+        declared = '    dataDict[@"pluma_music"] = @1;\n'
+        # A build for a real server, until PLUMA_MUSIC=release (task 156).
+        tree, server = self.run_patch()
+        self.assertEqual(server.music_version, 0)
+        config = tree.read(patch.BUILD_CONFIG)
+        self.assertNotIn("pluma_music", config)
+        self.assertIn('    dataDict[@"pluma_cdn"] = @1;\n', config)
+        tree.write(patch.BUILD_CONFIG, config.replace(patch.MUSIC_PARAM_ANCHOR, patch.MUSIC_PARAM_ANCHOR + declared))
+        with self.assertRaisesRegex(patch.PatchError, "cannot show the section's messages declares pluma_music"):
+            patch.verify_music_app(tree, server)
+        self.tearDown()
+        # A build for the development server.
+        tree, dev = self.run_patch(server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1")
+        self.assertEqual(tree.read(patch.BUILD_CONFIG).count(declared), 1)
+        self.tearDown()
+        tree, release = self.run_patch(app={"PLUMA_MUSIC": "release"})
+        self.assertEqual(release.music_version, 1)
+        config = tree.read(patch.BUILD_CONFIG)
+        self.assertEqual(config.count(declared), 1)
+        tree.write(patch.BUILD_CONFIG, config.replace(declared, ""))
+        with self.assertRaisesRegex(patch.PatchError, "pluma_music 1 is not declared once"):
+            patch.verify_music_app(tree, release)
+
+    def test_every_process_sends_the_params(self):
+        # Upstream's share extension left them out.
+        self.assertIn(b"                appData: .single(nil),\n", self.files[patch.SHARE_CONTEXT])
+        tree, c = self.run_patch(app={"PLUMA_MUSIC": "release"})
+        self.assertNotIn("appData: .single(nil)", tree.read(patch.SHARE_CONTEXT))
+        for rel, s, _ in patch.MUSIC_PARAMS_SITES:
+            with self.subTest(rel=rel, text=s):
+                text = tree.read(rel)
+                tree.write(rel, text.replace(s, "another("))
+                with self.assertRaises(patch.PatchError):
+                    patch.verify_music_app(tree, c)
+                tree.write(rel, text)
+        # A process that connects in a place the check does not know.
+        for rel in ("Telegram/WidgetKitWidget/TodayViewController.swift", "Telegram/BroadcastUpload/BroadcastUploadExtension.swift"):
+            with self.subTest(rel=rel):
+                text = tree.read(rel)
+                tree.write(rel, text + "let arguments = NetworkInitializationArguments(\n")
+                with self.assertRaisesRegex(patch.PatchError, "another process or place connects"):
+                    patch.verify_music_app(tree, c)
+                tree.write(rel, text)
+        patch.verify_music_app(tree, c)
+
     def test_damaged_images(self):
         # A changed or missing upstream image stops the patch too.
         for rel in ("Telegram/Telegram-iOS/BlueIcon.alticon/BlueIcon@3x.png", "Telegram/Telegram-iOS/Resources/PlaneLogo.tgs",
@@ -2567,9 +2657,11 @@ class UpstreamTest(unittest.TestCase):
         before = {rel: tree.read(rel) for rel in rels}
         self.tearDown()
         tree, _ = self.run_patch()
-        # The strings of tasks 118 and 119 come after those of the group calls.
+        # The strings of tasks 118 and 119 and of the Music section come after those of the group calls.
         later = (patch.UPSTREAM_TEXT_STRINGS_HEAD + "".join(entry + "\n" for entry in patch.upstream_text_entries())
-                 + patch.MENTION_ALL_STRINGS_HEAD + "".join(entry + "\n" for entry in patch.mention_all_entries()))
+                 + patch.MENTION_ALL_STRINGS_HEAD + "".join(entry + "\n" for entry in patch.mention_all_entries())
+                 + patch.MUSIC_STRINGS_HEAD + "".join(patch.music_strings_entry(key, text["en"]) + "\n"
+                                                      for key, text in patch.music_sources()[1]))
         self.assertTrue(before[patch.STRINGS].endswith(later))
         expected = {patch.STRINGS: before[patch.STRINGS][:-len(later)] + patch.GROUP_CALL_STRINGS_HEAD
                     + "".join(entry + "\n" for entry in patch.group_call_entries()) + later}
@@ -4825,6 +4917,149 @@ class MentionAllTest(unittest.TestCase):
                     with self.assertRaises(patch.PatchError) as e:
                         patch.verify_mention_all(tree)
                     self.assertIn(rel, str(e.exception))
+
+
+
+class MusicTest(unittest.TestCase):
+    STRINGS = '"Common.OK" = "OK";\n'
+    UI_BUILD = ('    deps = [\n        "//submodules/TelegramUI/Components/News/NewsScreen",\n'
+                '        "//submodules/TelegramUI/Components/News/NewsFeedSupport",\n'
+                '        "//submodules/TelegramUI/Components/Stories/StoryContainerScreen",\n    ],\n')
+    KEYS = {"android": "PlumaMusicTitle", "ios": "Pluma.Music.Title", "macos": "Pluma.Music.Title",
+            "tdesktop": "lng_pluma_music_title", "webk": "Pluma.Music.Title"}
+    BUILD = 'swift_library(\n    name = "{0}",\n    srcs = glob(["Sources/**/*.swift"]),\n)\n'
+
+    def tree(self, root):
+        (root / "Telegram").mkdir(parents=True, exist_ok=True)
+        (root / "Telegram/BUILD").write_text("")
+        (root / "versions.json").write_text("{}")
+        tree = patch.Tree(root)
+        tree.write(patch.STRINGS, self.STRINGS)
+        tree.write(patch.TELEGRAM_UI_BUILD, self.UI_BUILD)
+        return tree
+
+    def catalog(self, root, files, entries=()):
+        """A catalog of its own in root/music, which the patch then takes."""
+        base = root / "music"
+        for rel, text in files.items():
+            (base / "ios" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (base / "ios" / rel).write_text(text)
+        (base / "strings.json").write_text(json.dumps({"strings": list(entries)}))
+        return unittest.mock.patch.object(patch.music_catalog, "CATALOG", base)
+
+    def test_upstream_paths(self):
+        self.assertIn(patch.TELEGRAM_UI_BUILD, patch.UPSTREAM_PATHS)
+
+    def test_repository_catalog(self):
+        with tempfile.TemporaryDirectory() as d:
+            tree = self.tree(pathlib.Path(d))
+            with self.assertRaisesRegex(patch.PatchError, "holds"):
+                patch.verify_music(tree)
+            patch.patch_music(tree)
+            patch.verify_music(tree)
+            rel = "PlumaMusicUI/Sources/PlumaMusic.swift"
+            self.assertEqual(tree.read(f"{patch.MUSIC_DIR}/{rel}"), (ROOT / "music/ios" / rel).read_text())
+            self.assertIn('        "//submodules/TelegramUI/Components/News/NewsFeedSupport",\n'
+                          '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicListening",\n'
+                      '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicMessage",\n'
+                      '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicPlayback",\n'
+                      '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicSupport",\n'
+                          '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicUI",\n'
+                          '        "//submodules/TelegramUI/Components/Stories/StoryContainerScreen",\n',
+                          tree.read(patch.TELEGRAM_UI_BUILD))
+            strings = tree.read(patch.STRINGS)
+            self.assertTrue(strings.startswith(
+                self.STRINGS + '\n// pluma: the Music section (ADR 0077 of the server).\n"Pluma.Music.Title" = "Music";\n'))
+            self.assertIn('\n"Pluma.Music.Home.TopPicks" = "Top picks for you";\n', strings)
+            self.assertTrue(strings.endswith('\n"Pluma.Music.RadioSource" = "Radio data: %@";\n'))
+            with self.assertRaisesRegex(patch.PatchError, "already there"):
+                patch.patch_music(tree)
+
+    def test_strings(self):
+        entries = [{"keys": self.KEYS, "text": {"en": "Music", "ru": "Музыка"}},
+                   {"keys": {"android": "PlumaMusicNow", "ios": "Pluma.Music.Now", "macos": "Pluma.Music.Now",
+                             "tdesktop": "lng_pluma_music_now", "webk": "Pluma.Music.Now"},
+                    "text": {"en": 'The "Now" list'}}]
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            tree = self.tree(root / "tree")
+            with self.catalog(root, {"A/BUILD": self.BUILD.format("A"), "A/Sources/A.swift": "enum A {}\n"}, entries):
+                patch.patch_music(tree)
+                patch.verify_music(tree)
+                self.assertEqual(tree.read(patch.STRINGS),
+                                 self.STRINGS + "\n// pluma: the Music section (ADR 0077 of the server).\n"
+                                 '"Pluma.Music.Title" = "Music";\n"Pluma.Music.Now" = "The \\"Now\\" list";\n'
+                                 '"Pluma.Music.RadioSource" = "Radio data: %@";\n')
+                tree.write(patch.STRINGS, tree.read(patch.STRINGS).replace('= "Music"', '= "Songs"'))
+                with self.assertRaisesRegex(patch.PatchError, "Pluma.Music.Title is not there once"):
+                    patch.verify_music(tree)
+            tree = self.tree(root / "again")
+            tree.write(patch.STRINGS, self.STRINGS + '"Pluma.Music.Title" = "x";\n')
+            with self.catalog(root, {"A/BUILD": self.BUILD.format("A"), "A/Sources/A.swift": ""}, entries[:1]):
+                with self.assertRaisesRegex(patch.PatchError, "1 occurrences"):
+                    patch.patch_music(tree)
+
+    def test_a_module_has_one_target_and_its_tests(self):
+        tests = 'ios_unit_test(\n    name = "{0}",\n)\n'
+        for more, taken in (("", True), (tests.format("ATests"), True), (tests.format("B"), False), (self.BUILD.format("A"), False)):
+            with self.subTest(more=more):
+                files = [("A/BUILD", self.BUILD.format("A") + more)]
+                if taken:
+                    self.assertEqual(patch.music_modules(files), ["A"])
+                else:
+                    with self.assertRaisesRegex(patch.PatchError, "not one target named A"):
+                        patch.music_modules(files)
+
+    def test_the_tab(self):
+        """The tab of the section in the pinned upstream: calls, music, chats, settings; Contacts leave the bar."""
+        text = "".join(new for rel, _, new, _ in patch.MUSIC_APP_EDITS if rel == patch.ROOT_CONTROLLER)
+        self.assertEqual(text.count("!showNewsTab && !self.showMusicTab"), 2)
+        self.assertEqual(text.count("controllers.append(musicController)"), 2)
+        self.assertIn(patch.ROOT_CONTROLLER, patch.UPSTREAM_PATHS)
+
+    def test_foreign_address(self):
+        cases = (('let cover = URL(string: "https://i.ytimg.com/vi/\\(id)/hq.jpg")\n', "https://i.ytimg.com"),
+                 ('let host = "music.youtube.com"\n', "music.youtube.com"),
+                 ('let address = "203.0.113.7"\n', "203.0.113.7"),
+                 ('/// See https://example.org/page.\nenum A {}\n', "https://example.org"))
+        for text, what in cases:
+            with self.subTest(what=what), tempfile.TemporaryDirectory() as d:
+                root = pathlib.Path(d)
+                with self.catalog(root, {"A/BUILD": self.BUILD.format("A"), "A/Sources/A.swift": text}):
+                    with self.assertRaisesRegex(patch.PatchError, f"music/ios/A/Sources/A.swift:\\d+: "
+                                                                  f"'{re.escape(what)}' is not an address of Pluma"):
+                        patch.patch_music(self.tree(root / "tree"))
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            build = self.BUILD.format("A").replace("srcs", 'data = ["https://example.org/a"],\n    srcs')
+            with self.catalog(root, {"A/BUILD": build, "A/Sources/A.swift": ""}):
+                with self.assertRaisesRegex(patch.PatchError, "music/ios/A/BUILD:3: 'https://example.org' is not an address"):
+                    patch.patch_music(self.tree(root / "tree"))
+
+    def test_modules(self):
+        for files, what in (({"A/BUILD": self.BUILD.format("A"), "B/Sources/B.swift": ""}, "outside a module"),
+                            ({"A/BUILD": self.BUILD.format("A"), "A.swift": ""}, "outside a module"),
+                            ({"A/BUILD": self.BUILD.format("B")}, "not one target named A"),
+                            ({"A/BUILD": self.BUILD.format("A"), "A/README.md": ""}, "no reader")):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as d:
+                root = pathlib.Path(d)
+                with self.catalog(root, files):
+                    with self.assertRaisesRegex(patch.PatchError, what):
+                        patch.patch_music(self.tree(root / "tree"))
+
+    def test_tree_checked_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            tree = self.tree(pathlib.Path(d))
+            patch.patch_music(tree)
+            rel = f"{patch.MUSIC_DIR}/PlumaMusicUI/Sources/PlumaMusic.swift"
+            original = tree.read(rel)
+            tree.write(rel, original + 'let host = "music.youtube.com"\n')
+            with self.assertRaisesRegex(patch.PatchError, "not the file of music/ios"):
+                patch.verify_music(tree)
+            tree.write(rel, original)
+            tree.write(patch.TELEGRAM_UI_BUILD, self.UI_BUILD)
+            with self.assertRaisesRegex(patch.PatchError, "does not depend on the modules"):
+                patch.verify_music(tree)
 
 
 if __name__ == "__main__":

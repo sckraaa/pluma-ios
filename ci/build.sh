@@ -16,6 +16,11 @@
 #                 Only the profiles differ, so it shares the compiled code,
 #                 and the Bazel cache, with the ad hoc IPA.
 # Each file comes with its SHA-256.
+#   build.sh core-tests  builds no app: runs the tests of music/core-tests,
+#                 part of upstream's TelegramCoreTests in the patched tree, and
+#                 those of the section's module PlumaMusicSupport, in the
+#                 simulator upstream names for them (ci/setup.sh simulator),
+#                 and checks that every one of them ran.
 #
 # The Bazel disk and repository caches live in $PLUMA_BAZEL_DIR (default
 # ~/pluma-bazel); the workflow keeps it in the GitHub Actions cache.
@@ -24,7 +29,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . ./upstream.env
 . ./config/app.env
-target=${1:?usage: build.sh sim|ipa|appstore}
+target=${1:?usage: build.sh sim|ipa|appstore|core-tests}
 root=$PWD
 dir=$(cd "${UPSTREAM_DIR:-upstream}" && pwd)
 cache=${PLUMA_BAZEL_DIR:-$HOME/pluma-bazel}
@@ -44,7 +49,7 @@ fi
 	if [ -n "${CI:-}" ]; then
 		echo "common --color=no --curses=no --show_progress_rate_limit=60"
 	fi
-	if [ "$target" = sim ]; then
+	if [ "$target" = sim ] || [ "$target" = core-tests ]; then
 		# No provisioning profile for any target: the simulator needs none.
 		echo "build --//Telegram:disableProvisioningProfiles"
 	fi
@@ -55,19 +60,60 @@ sim)
 	configuration=$PLUMA_SIM_CONFIGURATION
 	signing=(--xcodeManagedCodesigning)
 	;;
+core-tests)
+	# Make.py test has one configuration, that of the simulator build.
+	configuration=debug_sim_arm64
+	signing=(--xcodeManagedCodesigning)
+	;;
 ipa | appstore)
 	configuration=release_arm64
 	: "${PLUMA_CODESIGNING_DIR:?PLUMA_CODESIGNING_DIR is not set (ci/preflight_sign.py --out-dir)}"
 	signing=(--codesigningInformationPath="$PLUMA_CODESIGNING_DIR")
 	;;
 *)
-	echo "usage: build.sh sim|ipa|appstore" >&2
+	echo "usage: build.sh sim|ipa|appstore|core-tests" >&2
 	exit 2
 	;;
 esac
 
 cd "$dir"
 echo "build: $target, $configuration, build $build_number"
+if [ "$target" = core-tests ]; then
+	# run_tests PACKAGE TARGET DIRECTORY: the tests of the catalog's
+	# DIRECTORY, which are in the target of that package.
+	run_tests() {
+		local package=$1 target=$2 catalog=$3 classes expected log ran
+		# The test classes of the catalog, and how many tests they hold.
+		local sources=("$root/$catalog"/*.swift)
+		classes=$(sed -nE 's/^final class ([A-Za-z0-9_]+): (XCTestCase|StateSyncTestCase) \{$/\1/p' "${sources[@]}" | paste -sd , -)
+		expected=$(cat "${sources[@]}" | grep -cE '^    func test[A-Za-z0-9_]*\(\)')
+		if [ -z "$classes" ]; then
+			echo "build: no test classes in $catalog" >&2
+			exit 1
+		fi
+		echo "build: $expected tests of $classes"
+		log=bazel-testlogs/$package/$target/test.log
+		rm -f "$log"
+		python3 -u build-system/Make/Make.py \
+			--bazelUserRoot="${PLUMA_BAZEL_USER_ROOT:-/private/var/tmp/_bazel_containerhost}" \
+			--cacheDir="$cache/disk" \
+			test \
+			--configurationPath=build-system/pluma-configuration.json \
+			"${signing[@]}" \
+			--target="//$package:$target" \
+			--testFilter="$classes"
+		# A filter that matches nothing passes: the log says how many ran.
+		ran=$(sed -nE 's/.*Executed ([0-9]+) tests?, with .*/\1/p' "$log" | tail -n 1)
+		if [ "${ran:-0}" != "$expected" ]; then
+			echo "build: ${ran:-0} tests ran, $catalog has $expected" >&2
+			exit 1
+		fi
+		echo "build: $ran tests passed"
+	}
+	run_tests submodules/TelegramCore TelegramCoreTests music/core-tests
+	run_tests submodules/TelegramUI/Components/PlumaMusic/PlumaMusicSupport PlumaMusicSupportTests music/ios/PlumaMusicSupport/Tests
+	exit 0
+fi
 # The canonical Bazel output root of upstream's CI: with the stable source
 # path it keeps the cache entries valid from run to run.
 python3 -u build-system/Make/Make.py \
