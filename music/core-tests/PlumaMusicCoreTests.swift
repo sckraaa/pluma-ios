@@ -471,3 +471,146 @@ final class PlumaUnsupportedMessagesTests: StateSyncTestCase {
         XCTAssertFalse(requests[2].contains(MessageId(peerId: channel, namespace: Namespaces.Message.ScheduledCloud, id: 6)))
     }
 }
+
+final class PlumaMusicRequestsTests: StateSyncTestCase {
+    private static let getTrackFile = "plumaMusic.getTrackFile"
+
+    private let revalidationContext = MediaReferenceRevalidationContext()
+
+    private var requests: PlumaMusicRequests {
+        return PlumaMusicRequests(postbox: self.fixture.postbox, network: self.network, accountPeerId: StateSyncFixture.accountPeerId, files: self.revalidationContext.plumaMusicFiles)
+    }
+
+    private func answer<T, E>(_ signal: Signal<T, E>) -> Result<T?, FailureOf<E>> {
+        var result: Result<T?, FailureOf<E>>?
+        var last: T?
+        let expectation = self.expectation(description: "answer")
+        let disposable = (signal |> deliverOnMainQueue).start(next: { last = $0 }, error: { error in
+            result = .failure(FailureOf(value: error))
+            expectation.fulfill()
+        }, completed: {
+            result = .success(last)
+            expectation.fulfill()
+        })
+        self.wait(for: [expectation], timeout: 10.0)
+        disposable.dispose()
+        return result ?? .success(nil)
+    }
+
+    private struct FailureOf<E>: Error {
+        let value: E
+    }
+
+    private static func trackFile(documentId: Int64, reference: UInt8) -> ScriptedAnswer {
+        let document: Api.Document = .document(.init(flags: 0, id: documentId, accessHash: 9, fileReference: Buffer(data: Data([reference])), date: 1, mimeType: "audio/mp4", size: 5000, thumbs: nil, videoThumbs: nil, dcId: 1, attributes: [
+            .documentAttributeAudio(.init(flags: 0, duration: 200, title: nil, performer: nil, waveform: nil))
+        ]))
+        return .result(Api.plumaMusic.TrackFile.trackFile(.init(flags: 0, track: MusicApi.track(), document: document, quality: .plumaMusicQualityHigh)))
+    }
+
+    private func file(documentId: Int64) throws -> TelegramMediaFile {
+        self.server.on(PlumaMusicRequestsTests.getTrackFile, PlumaMusicRequestsTests.trackFile(documentId: documentId, reference: 1))
+        return try XCTUnwrap(self.answer(self.requests.trackFile(id: 11)).get()).file
+    }
+
+    func testErrorsOfATrackFile() throws {
+        let cases: [(String, PlumaMusicError)] = [
+            ("MUSIC_TRACK_PREPARING", .preparing), ("MUSIC_TRACK_UNAVAILABLE", .trackUnavailable), ("MUSIC_UNAVAILABLE", .unavailable),
+            ("MUSIC_TRACK_INVALID", .notFound), ("ERR_ENTERPRISE_IS_BLOCKED", .unavailable), ("FLOOD_WAIT_7", .limitExceeded(7))
+        ]
+        for (text, error) in cases {
+            self.server.on(PlumaMusicRequestsTests.getTrackFile, .error(code: text.hasPrefix("FLOOD") ? 420 : 400, text: text))
+            guard case let .failure(failure) = self.answer(self.requests.trackFile(id: 11)) else {
+                XCTFail("\(text) is no error")
+                continue
+            }
+            XCTAssertEqual(failure.value, error, text)
+        }
+    }
+
+    // The reference of a track's document expires: the track is asked for again, not a message.
+    func testAReferenceIsAskedForAgainByTheTrack() throws {
+        let file = try self.file(documentId: 71)
+        XCTAssertEqual((file.resource as? CloudDocumentMediaResource)?.fileReference, Data([1]))
+        self.server.on(PlumaMusicRequestsTests.getTrackFile, PlumaMusicRequestsTests.trackFile(documentId: 71, reference: 2))
+        let updated = try XCTUnwrap(self.answer(self.revalidate(file, resource: file.resource)).get())
+        XCTAssertEqual((updated.updatedResource as? CloudDocumentMediaResource)?.fileReference, Data([2]))
+    }
+
+    // The server dropped the file and got the recording again: another document, which the player has to begin anew.
+    func testAReplacedDocumentIsSaid() throws {
+        let file = try self.file(documentId: 71)
+        let replaced = SignalRecorder<Int64>()
+        let disposable = self.requests.replacedTrackFiles().start(next: { replaced.record($0) })
+        defer {
+            disposable.dispose()
+        }
+        self.server.on(PlumaMusicRequestsTests.getTrackFile, PlumaMusicRequestsTests.trackFile(documentId: 72, reference: 1))
+        guard case .failure = self.answer(self.revalidate(file, resource: file.resource)) else {
+            return XCTFail("the old document goes on")
+        }
+        replaced.wait { $0 == [11] }
+        self.server.on(PlumaMusicRequestsTests.getTrackFile, .error(code: 400, text: "MUSIC_TRACK_PREPARING"))
+        guard case .failure = self.answer(self.revalidate(file, resource: file.resource)) else {
+            return XCTFail("the old document goes on")
+        }
+        replaced.wait { $0 == [11, 11] }
+    }
+
+    // The player shows the document with the catalog's cover, whose reference comes with the track.
+    func testTheCoverOfTheDocument() throws {
+        let document = try self.file(documentId: 71)
+        let cover = try XCTUnwrap(PlumaMusicTrack(apiTrack: MusicApi.track()).cover)
+        let file = document.withUpdatedPreviewRepresentations(cover.representations)
+        let resource = try XCTUnwrap(cover.representations.first?.resource)
+        self.server.on(PlumaMusicRequestsTests.getTrackFile, PlumaMusicRequestsTests.trackFile(documentId: 71, reference: 1))
+        XCTAssertEqual(try XCTUnwrap(self.answer(self.revalidate(file, resource: resource)).get()).updatedResource.id, resource.id)
+    }
+
+    private func revalidate(_ file: TelegramMediaFile, resource: TelegramMediaResource) -> Signal<RevalidatedMediaResource, RevalidateMediaReferenceError> {
+        return revalidateMediaResourceReference(accountPeerId: StateSyncFixture.accountPeerId, postbox: self.fixture.postbox, network: self.network, revalidationContext: self.revalidationContext, info: TelegramCloudMediaResourceFetchInfo(reference: FileMediaReference.standalone(media: file).resourceReference(resource), preferBackgroundReferenceRevalidation: false, continueInBackground: false), resource: resource)
+    }
+
+    func testPagesAndNotModified() throws {
+        self.server.on("plumaMusic.getLibrary", .result(Api.plumaMusic.Items.items(.init(flags: 1, count: 3, tracks: [MusicApi.track()], albums: [], artists: [.plumaMusicArtist(.init(flags: 0, id: 31, name: "Artist", photo: nil))], playlists: [], nextOffset: "17", hash: 5))))
+        let page = try XCTUnwrap(self.answer(self.requests.library(filter: .all, offset: "", limit: 100, hash: 0)).get() ?? nil)
+        XCTAssertEqual(page.count, 3)
+        XCTAssertEqual(page.tracks.map(\.id), [11])
+        XCTAssertEqual(page.artists.map(\.name), ["Artist"])
+        XCTAssertEqual(page.nextOffset, "17")
+        self.server.on("plumaMusic.getLibrary", .result(Api.plumaMusic.Items.itemsNotModified))
+        XCTAssertNil(try self.answer(self.requests.library(filter: .all, offset: "", limit: 100, hash: 5)).get() ?? nil)
+        // A method without a hash has no such answer.
+        self.server.on("plumaMusic.search", .result(Api.plumaMusic.Items.itemsNotModified))
+        guard case .failure = self.answer(self.requests.search(query: "q", filter: .tracks, offset: "", limit: 20)) else {
+            return XCTFail("an empty search")
+        }
+    }
+
+    func testAPlaylistComesWithItsOwner() throws {
+        guard case let .messageMediaPlumaPlaylist(media) = MusicApi.playlistMedia() else {
+            return XCTFail("no playlist")
+        }
+        self.server.on("plumaMusic.getPlaylist", .result(Api.plumaMusic.PlaylistFull.playlistFull(.init(playlist: media.playlist, count: 1, tracks: [MusicApi.track()], users: [StateSyncApi.user(id: 1001)], hash: 6))))
+        let full = try XCTUnwrap(self.answer(self.requests.playlist(id: 51, accessHash: 52, offset: 0, limit: 100, hash: 0)).get() ?? nil)
+        XCTAssertEqual(full.owner?.id, StateSyncFixture.userPeerId(1001))
+        XCTAssertEqual(full.tracks.count, 1)
+    }
+
+    func testARefusalOfTheLibraryIsAnError() {
+        self.server.on("plumaMusic.saveToLibrary", .result(Api.Bool.boolTrue))
+        guard case .success = self.answer(self.requests.setIsInLibrary(.track(11), value: true)) else {
+            return XCTFail("not saved")
+        }
+        self.server.on("plumaMusic.saveToLibrary", .result(Api.Bool.boolFalse))
+        guard case .failure = self.answer(self.requests.setIsInLibrary(.track(11), value: false)) else {
+            return XCTFail("a refusal taken for a success")
+        }
+    }
+
+    func testRadioSeeds() {
+        XCTAssertEqual(PlumaMusicRadioSeed.track(5).number, 5)
+        XCTAssertEqual(PlumaMusicRadioSeed.artist(5).number, -5)
+        XCTAssertEqual(PlumaMusicRadioSeed.playlist(5).number, -1_000_000_000_005)
+    }
+}

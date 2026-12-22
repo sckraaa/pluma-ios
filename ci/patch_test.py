@@ -4960,11 +4960,15 @@ class MusicTest(unittest.TestCase):
             rel = "PlumaMusicUI/Sources/PlumaMusic.swift"
             self.assertEqual(tree.read(f"{patch.MUSIC_DIR}/{rel}"), (ROOT / "music/ios" / rel).read_text())
             self.assertIn('        "//submodules/TelegramUI/Components/News/NewsFeedSupport",\n'
+                          '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicSupport",\n'
                           '        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicUI",\n'
                           '        "//submodules/TelegramUI/Components/Stories/StoryContainerScreen",\n',
                           tree.read(patch.TELEGRAM_UI_BUILD))
-            self.assertEqual(tree.read(patch.STRINGS),
-                             self.STRINGS + '\n// pluma: the Music section (ADR 0077 of the server).\n"Pluma.Music.Title" = "Music";\n')
+            strings = tree.read(patch.STRINGS)
+            self.assertTrue(strings.startswith(
+                self.STRINGS + '\n// pluma: the Music section (ADR 0077 of the server).\n"Pluma.Music.Title" = "Music";\n'))
+            self.assertIn('\n"Pluma.Music.Home.TopPicks" = "Top picks for you";\n', strings)
+            self.assertTrue(strings.endswith('\n"Pluma.Music.RadioSource" = "Radio data: %@";\n'))
             with self.assertRaisesRegex(patch.PatchError, "already there"):
                 patch.patch_music(tree)
 
@@ -4981,7 +4985,8 @@ class MusicTest(unittest.TestCase):
                 patch.verify_music(tree)
                 self.assertEqual(tree.read(patch.STRINGS),
                                  self.STRINGS + "\n// pluma: the Music section (ADR 0077 of the server).\n"
-                                 '"Pluma.Music.Title" = "Music";\n"Pluma.Music.Now" = "The \\"Now\\" list";\n')
+                                 '"Pluma.Music.Title" = "Music";\n"Pluma.Music.Now" = "The \\"Now\\" list";\n'
+                                 '"Pluma.Music.RadioSource" = "Radio data: %@";\n')
                 tree.write(patch.STRINGS, tree.read(patch.STRINGS).replace('= "Music"', '= "Songs"'))
                 with self.assertRaisesRegex(patch.PatchError, "Pluma.Music.Title is not there once"):
                     patch.verify_music(tree)
@@ -4990,6 +4995,24 @@ class MusicTest(unittest.TestCase):
             with self.catalog(root, {"A/BUILD": self.BUILD.format("A"), "A/Sources/A.swift": ""}, entries[:1]):
                 with self.assertRaisesRegex(patch.PatchError, "1 occurrences"):
                     patch.patch_music(tree)
+
+    def test_a_module_has_one_target_and_its_tests(self):
+        tests = 'ios_unit_test(\n    name = "{0}",\n)\n'
+        for more, taken in (("", True), (tests.format("ATests"), True), (tests.format("B"), False), (self.BUILD.format("A"), False)):
+            with self.subTest(more=more):
+                files = [("A/BUILD", self.BUILD.format("A") + more)]
+                if taken:
+                    self.assertEqual(patch.music_modules(files), ["A"])
+                else:
+                    with self.assertRaisesRegex(patch.PatchError, "not one target named A"):
+                        patch.music_modules(files)
+
+    def test_the_tab(self):
+        """The tab of the section in the pinned upstream: calls, music, chats, settings; Contacts leave the bar."""
+        text = "".join(new for rel, _, new, _ in patch.MUSIC_APP_EDITS if rel == patch.ROOT_CONTROLLER)
+        self.assertEqual(text.count("!showNewsTab && !self.showMusicTab"), 2)
+        self.assertEqual(text.count("controllers.append(musicController)"), 2)
+        self.assertIn(patch.ROOT_CONTROLLER, patch.UPSTREAM_PATHS)
 
     def test_foreign_address(self):
         cases = (('let cover = URL(string: "https://i.ytimg.com/vi/\\(id)/hq.jpg")\n', "https://i.ytimg.com"),

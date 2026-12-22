@@ -1,6 +1,7 @@
 # Runs the tests of music/core-tests: the media, the updates and the pass over
 # the unsupported messages of the Music section's core, on upstream's harness of
-# a scripted server and a real database, in the simulator (ci/build.sh
+# a scripted server and a real database, and those of the section's own
+# decisions (music/ios/PlumaMusicSupport), in the simulator (ci/build.sh
 # core-tests). The ios workflow builds the app and does not compile them.
 #
 # On a pull request that changes the core, its tests, the schema or the
@@ -16,6 +17,7 @@ on:
     paths:
       - music/core/**
       - music/core-tests/**
+      - music/ios/PlumaMusicSupport/**
       - music/schema/**
       - upstream.env
       - ci/build.sh

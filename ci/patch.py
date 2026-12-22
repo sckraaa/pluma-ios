@@ -13809,6 +13809,9 @@ TELEGRAM_UI_BUILD = "submodules/TelegramUI/BUILD"
 MUSIC_READERS = {".swift": "swift", "BUILD": "starlark"}
 MUSIC_BUNDLED = ("en",)
 MUSIC_DEPS_ANCHOR = '        "//submodules/TelegramUI/Components/News/NewsFeedSupport",\n'
+# A text with a parameter, which the table has no form for; the server's language
+# pack has it in every language (pkg/langpack own.json).
+MUSIC_PARAMETER_STRINGS = (("Pluma.Music.RadioSource", "Radio data: %@"),)
 MUSIC_STRINGS_HEAD = "\n// pluma: the Music section (ADR 0077 of the server).\n"
 UPSTREAM_PATHS += (TELEGRAM_UI_BUILD,)
 
@@ -13816,7 +13819,9 @@ UPSTREAM_PATHS += (TELEGRAM_UI_BUILD,)
 def music_sources():
     """The catalog and the app's strings, checked (ci/music.py)."""
     try:
-        return music_catalog.catalog_files("ios", MUSIC_READERS), music_catalog.strings("ios", MUSIC_BUNDLED)
+        entries = music_catalog.strings("ios", MUSIC_BUNDLED)
+        return (music_catalog.catalog_files("ios", MUSIC_READERS),
+                entries + [(key, {"en": english}) for key, english in MUSIC_PARAMETER_STRINGS])
     except music_catalog.CatalogError as e:
         raise PatchError(str(e)) from None
 
@@ -13831,8 +13836,9 @@ def music_modules(files):
             raise PatchError(f"music/ios/{rel}: outside a module (a directory with a BUILD)")
     for name in modules:
         build = texts[f"{name}/BUILD"]
-        if build.count(f'    name = "{name}",\n') != 1 or build.count("    name = ") != 1:
-            raise PatchError(f"music/ios/{name}/BUILD: not one target named {name}")
+        targets = re.findall(r'^    name = "([^"]*)",$', build, re.MULTILINE)
+        if targets.count(name) != 1 or any(t != name and not t.startswith(f"{name}Test") for t in targets):
+            raise PatchError(f"music/ios/{name}/BUILD: not one target named {name}, with its tests at most")
     return modules
 
 
@@ -14031,6 +14037,23 @@ MUSIC_CORE_EDITS = (
      "        if let cover = music.cover, let result = findMediaResourceById(media: cover, resourceId: resourceId) {\n"
      "            return result\n"
      "        }\n"),
+    # A track's document is in no message: its reference is asked for again by
+    # the track (task 144).
+    (FETCHED_MEDIA,
+     "final class MediaReferenceRevalidationContext {\n",
+     "final class MediaReferenceRevalidationContext {\n"
+     "    let plumaMusicFiles = PlumaMusicFiles() // pluma: the documents of tracks (task 144).\n"),
+    (FETCHED_MEDIA,
+     "    var updatedReference = info.reference\n"
+     "    if case let .media(media, resource) = updatedReference {\n"
+     "        if case let .message(messageReference, mediaValue) = media {\n",
+     "    // pluma: a track of the Music section (task 144).\n"
+     "    if case let .media(media, _) = info.reference, let result = plumaRevalidatedTrackFile(network: network, files: revalidationContext.plumaMusicFiles, media: media.media, resource: resource) {\n"
+     "        return result\n"
+     "    }\n"
+     "    var updatedReference = info.reference\n"
+     "    if case let .media(media, resource) = updatedReference {\n"
+     "        if case let .message(messageReference, mediaValue) = media {\n"),
     # The version of the capability, read from the params the app declares.
     (NETWORK,
      "    private let appDataDisposable: Disposable\n",
@@ -14159,8 +14182,160 @@ SETTINGS_CONTROLLER = "submodules/SettingsUI/Sources/SettingsController.swift"
 MESSAGE_ITEM = "submodules/TelegramUI/Components/Chat/ChatMessageItemImpl/Sources/ChatMessageItemImpl.swift"
 BUBBLE_ITEM = "submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift"
 
+ROOT_CONTROLLER = "submodules/TelegramUI/Sources/TelegramRootController.swift"
+APPLICATION_CONTEXT = "submodules/TelegramUI/Sources/ApplicationContext.swift"
+PLAYER_PROTOCOLS = "submodules/AccountContext/Sources/SharedMediaPlayer.swift"
+MEDIA_PLAYER = "submodules/TelegramUI/Sources/SharedMediaPlayer.swift"
+OVERLAY_PLAYER = "submodules/TelegramUI/Sources/OverlayAudioPlayerControllerNode.swift"
+PHOTO_RESOURCES = "submodules/PhotoResources/Sources/PhotoResources.swift"
+
 # (file, old, new, count)
 MUSIC_APP_EDITS = (
+    # The section's tab, where upstream has News: calls, music, chats,
+    # settings; Contacts leave the bar, as they do beside News, and open as a
+    # screen (openContacts). The app opens on the chats (task 145).
+    (ROOT_CONTROLLER, "import NewsScreen\n", "import NewsScreen\nimport PlumaMusicUI // pluma\n", 1),
+    (ROOT_CONTROLLER,
+     "    public var newsController: NewsScreen?\n",
+     "    public var newsController: NewsScreen?\n"
+     "    // pluma: the Music section (task 145). Whether its tab is there is set before the controllers are added or updated.\n"
+     "    private var musicController: ViewController?\n"
+     "    var showMusicTab: Bool = false\n", 1),
+    (ROOT_CONTROLLER,
+     "        let newsController = NewsScreen(context: self.context)\n",
+     "        let newsController = NewsScreen(context: self.context)\n"
+     "        let musicController = PlumaMusic.makeTabController(context: self.context) // pluma\n"
+     "        self.musicController = musicController\n", 1),
+    (ROOT_CONTROLLER,
+     "        if !showNewsTab {\n            controllers.append(contactsController)\n",
+     "        if !showNewsTab && !self.showMusicTab { // pluma\n            controllers.append(contactsController)\n", 1),
+    (ROOT_CONTROLLER,
+     "        if showNewsTab {\n            controllers.append(newsController)\n",
+     "        if self.showMusicTab { // pluma\n            controllers.append(musicController)\n        }\n"
+     "        if showNewsTab {\n            controllers.append(newsController)\n", 1),
+    (ROOT_CONTROLLER,
+     "        if !showNewsTab {\n            controllers.append(self.contactsController!)\n",
+     "        if !showNewsTab && !self.showMusicTab { // pluma\n            controllers.append(self.contactsController!)\n", 1),
+    (ROOT_CONTROLLER,
+     "        if showNewsTab, let newsController = self.newsController {\n",
+     "        if self.showMusicTab, let musicController = self.musicController { // pluma\n            controllers.append(musicController)\n        }\n"
+     "        if showNewsTab, let newsController = self.newsController {\n", 1),
+    (APPLICATION_CONTEXT, "import NewsFeedSupport\n", "import NewsFeedSupport\nimport PlumaMusicUI // pluma\n", 1),
+    (APPLICATION_CONTEXT,
+     "    private var showNewsTabDisposable: Disposable?\n",
+     "    private var showNewsTabDisposable: Disposable?\n"
+     "    private var showMusicTabDisposable: Disposable? // pluma\n", 1),
+    (APPLICATION_CONTEXT,
+     "            self.rootController.addRootControllers(showCallsTab: self.showCallsTab, showNewsTab: self.showNewsTab)\n",
+     "            self.rootController.showMusicTab = PlumaMusic.isEnabledAtStart(context: context) // pluma\n"
+     "            self.rootController.addRootControllers(showCallsTab: self.showCallsTab, showNewsTab: self.showNewsTab)\n", 1),
+    (APPLICATION_CONTEXT,
+     "        // `news_feed = premium` follows the account's Premium status too: the tab comes and goes with a subscription.\n",
+     "        // pluma: the Music tab comes and goes with the server's app config (task 145).\n"
+     "        self.showMusicTabDisposable = (PlumaMusic.isEnabled(context: context)\n"
+     "        |> deliverOnMainQueue).startStrict(next: { [weak self] value in\n"
+     "            guard let self, self.rootController.showMusicTab != value else {\n"
+     "                return\n"
+     "            }\n"
+     "            self.rootController.showMusicTab = value\n"
+     "            self.rootController.updateRootControllers(showCallsTab: self.showCallsTab, showNewsTab: self.showNewsTab)\n"
+     "        })\n"
+     "\n"
+     "        // `news_feed = premium` follows the account's Premium status too: the tab comes and goes with a subscription.\n", 1),
+    (APPLICATION_CONTEXT,
+     "        self.showNewsTabDisposable?.dispose()\n",
+     "        self.showNewsTabDisposable?.dispose()\n"
+     "        self.showMusicTabDisposable?.dispose() // pluma\n", 1),
+    # The app's player: an item that has everything but its sound yet (task
+    # 144). Upstream shows such a wait as nothing at all.
+    (PLAYER_PROTOCOLS,
+     "public func arePlaylistItemsEqual(",
+     "/// pluma: an item whose recording the server is still getting ready (task 144 of the server repository): the player\n"
+     "/// shows it as loading, with its names, until the item with the sound comes.\n"
+     "public protocol SharedMediaPlaylistWaitingItem: SharedMediaPlaylistItem {\n"
+     "    /// In seconds.\n"
+     "    var duration: Double { get }\n"
+     "}\n"
+     "\n"
+     "public func arePlaylistItemsEqual(", 1),
+    (MEDIA_PLAYER,
+     "                    } else {\n"
+     "                        if state.item != nil || state.loading {\n",
+     "                    } else if state.item is SharedMediaPlaylistWaitingItem { // pluma\n"
+     "                        strongSelf.plumaUpdateWaitingState()\n"
+     "                    } else {\n"
+     "                        if state.item != nil || state.loading {\n", 1),
+    (MEDIA_PLAYER,
+     "                } else {\n"
+     "                    self.scheduledPlaybackAction = action\n"
+     "                }\n",
+     "                } else {\n"
+     "                    // pluma: the button of an item that is waited for says what it does once it is there.\n"
+     "                    var action = action\n"
+     "                    if self.stateValue?.item is SharedMediaPlaylistWaitingItem, case .togglePlayPause = action {\n"
+     "                        action = self.plumaPlaysWhenReady ? .pause : .play\n"
+     "                    }\n"
+     "                    self.scheduledPlaybackAction = action\n"
+     "                    self.plumaUpdateWaitingState()\n"
+     "                }\n", 1),
+    (MEDIA_PLAYER,
+     "    func stop() {\n"
+     "        if let playbackItem = self.playbackItem {\n",
+     "    // pluma: the state of an item that is waited for (SharedMediaPlaylistWaitingItem).\n"
+     "    private var plumaPlaysWhenReady: Bool {\n"
+     "        if case .pause? = self.scheduledPlaybackAction {\n"
+     "            return false\n"
+     "        }\n"
+     "        return self.scheduledPlaybackAction != nil\n"
+     "    }\n"
+     "    \n"
+     "    private func plumaUpdateWaitingState() {\n"
+     "        guard let state = self.stateValue, let item = state.item as? SharedMediaPlaylistWaitingItem else {\n"
+     "            return\n"
+     "        }\n"
+     "        let playbackStatus: MediaPlayerPlaybackStatus = self.plumaPlaysWhenReady ? .buffering(initial: true, whilePlaying: true, progress: 0.0, display: true) : .paused\n"
+     "        let status = MediaPlayerStatus(generationTimestamp: 0.0, duration: item.duration, dimensions: CGSize(), timestamp: self.scheduledStartTime ?? 0.0, baseRate: 1.0, seekId: 0, status: playbackStatus, soundEnabled: true)\n"
+     "        self.playbackStateValue.set(.single(.item(SharedMediaPlayerItemPlaybackState(playlistId: self.playlist.id, playlistLocation: self.playlist.location, item: item, previousItem: state.previousItem, nextItem: state.nextItem, status: status, order: state.order, looping: state.looping, playerIndex: self.playerIndex))))\n"
+     "    }\n"
+     "    \n"
+     "    func stop() {\n"
+     "        if let playbackItem = self.playbackItem {\n", 1),
+    # The big player's list of a queue of the section: a row plays in that
+    # queue, whose documents come one by one; and its tracks are not kept in a
+    # profile, which holds documents of the account's own.
+    (OVERLAY_PLAYER, "import InstantPageUI\n", "import InstantPageUI\nimport PlumaMusicUI // pluma\n", 1),
+    (OVERLAY_PLAYER,
+     "        openMessageImpl = { [weak self] id in\n",
+     "        openMessageImpl = { [weak self] id in\n"
+     "            if let strongSelf = self, PlumaMusic.playQueueTrack(context: strongSelf.context, playlistLocation: strongSelf.playlistLocation, messageId: id) { // pluma\n"
+     "                return false\n"
+     "            }\n", 1),
+    (OVERLAY_PLAYER,
+     "    private var isSaved: Bool? {\n",
+     "    private var isSaved: Bool? {\n"
+     "        if PlumaMusic.isTrack(context: self.context, playlistLocation: self.playlistLocation) { // pluma\n"
+     "            return nil\n"
+     "        }\n", 1),
+    # The cover of a track is a photo of the catalog, large enough for the lock
+    # screen: upstream takes the picture of a file for a thumbnail and asks the
+    # server for a large one by the names.
+    (PHOTO_RESOURCES,
+     "    } else if let albumArt = albumArt, !albumArt.thumbnailResource.title.isEmpty && !albumArt.thumbnailResource.performer.isEmpty {\n",
+     "    } else if let fileReference = fileReference, let cover = largestImageRepresentation(fileReference.media.previewRepresentations), cover.resource is CloudPhotoSizeMediaResource {\n"
+     "        // pluma: a track of the Music section (task 144).\n"
+     "        immediateArtworkData = Signal { subscriber in\n"
+     "            let fetchedDisposable = fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: .other, userContentType: .image, reference: fileReference.resourceReference(cover.resource)).start()\n"
+     "            let dataDisposable = (postbox.mediaBox.resourceData(cover.resource)\n"
+     "            |> filter { $0.complete }\n"
+     "            |> take(1)).start(next: { data in\n"
+     "                subscriber.putNext(Tuple(nil, try? Data(contentsOf: URL(fileURLWithPath: data.path)), true))\n"
+     "            }, completed: subscriber.putCompletion)\n"
+     "            return ActionDisposable {\n"
+     "                fetchedDisposable.dispose()\n"
+     "                dataDisposable.dispose()\n"
+     "            }\n"
+     "        }\n"
+     "    } else if let albumArt = albumArt, !albumArt.thumbnailResource.title.isEmpty && !albumArt.thumbnailResource.performer.isEmpty {\n", 1),
     # Upstream's share extension connects without the params, though it is
     # given them (ShareRootController.swift 53): its initConnection would take
     # pluma_music, and pluma_cdn, from every session of the key.
@@ -14207,7 +14382,8 @@ MUSIC_PARAM_ANCHOR = '    dataDict[@"pluma_cdn"] = @1;\n'
 UPSTREAM_PATHS += tuple(p for p in ("Telegram/NotificationService", "Telegram/NotificationContent", "Telegram/Share",
                                     "Telegram/SiriIntents", "Telegram/WidgetKitWidget", "Telegram/BroadcastUpload",
                                     SHARE_CONTEXT, NOTIFICATION_CONTENT_CONTEXT, PRIVACY_CONTROLLER, SETTINGS_CONTROLLER,
-                                    MESSAGE_ITEM, BUBBLE_ITEM) if p not in UPSTREAM_PATHS)
+                                    MESSAGE_ITEM, BUBBLE_ITEM, ROOT_CONTROLLER, APPLICATION_CONTEXT, PLAYER_PROTOCOLS,
+                                    MEDIA_PLAYER, OVERLAY_PLAYER, PHOTO_RESOURCES) if p not in UPSTREAM_PATHS)
 
 
 def music_param(version):
