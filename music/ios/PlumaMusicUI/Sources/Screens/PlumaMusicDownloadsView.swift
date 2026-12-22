@@ -67,6 +67,8 @@ struct PlumaMusicDownloadsView: View {
                 .font(self.model.theme.font(13.0)).foregroundColor(self.model.theme.secondary)
                 .padding(.horizontal, PlumaMusicTheme.margin)
                 .padding(.top, 14.0)
+                self.limit(offline.limit)
+                .padding(.top, 10.0)
                 Button {
                     self.model.confirm(title: strings.Pluma_Music_RemoveAllDownloads, text: strings.Pluma_Music_RemoveAllDownloadsText, action: strings.Common_Delete, perform: {
                         self.model.music.offline.removeAll()
@@ -78,8 +80,35 @@ struct PlumaMusicDownloadsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 10.0)
             }
+        }
+    }
+
+    private func limitText(_ limit: Int64) -> String {
+        if limit == 0 {
+            return self.model.strings.Pluma_Music_NoLimit
+        }
+        return dataSizeString(limit, formatting: DataSizeStringFormatting(presentationData: self.model.presentationData))
+    }
+
+    private func limit(_ current: Int64) -> some View {
+        let theme = self.model.theme
+        return Menu {
+            Picker(self.model.strings.Pluma_Music_DownloadsLimit, selection: Binding(get: { current }, set: { self.model.music.offline.setLimit($0) })) {
+                ForEach(PlumaMusicOfflineStore.limits, id: \.self) { limit in
+                    Text(self.limitText(limit)).tag(limit)
+                }
+            }
+        } label: {
+            HStack(spacing: 12.0) {
+                Text(self.model.strings.Pluma_Music_DownloadsLimit).foregroundColor(theme.primary)
+                Spacer(minLength: 8.0)
+                Text(self.limitText(current)).foregroundColor(theme.secondary)
+            }
+            .font(theme.font(17.0))
+            .frame(maxWidth: .infinity, minHeight: 50.0)
+            .padding(.horizontal, PlumaMusicTheme.margin)
+            .contentShape(Rectangle())
         }
     }
 

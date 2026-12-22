@@ -315,6 +315,8 @@ final class PlumaMusicScreenModel: ObservableObject {
             return self.strings.Pluma_Music_TrackUnavailable
         case .failed(.noSpace):
             return self.strings.Pluma_Music_DownloadNoSpace
+        case .failed(.limit):
+            return self.strings.Pluma_Music_DownloadLimit
         }
     }
 

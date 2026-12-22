@@ -290,6 +290,23 @@ final class PlumaMusicOfflineTests: XCTestCase {
         XCTAssertEqual(self.files, [])
     }
 
+    func testALimitStopsTheRestAndIsKept() {
+        let store = self.store()
+        store.setLimit(2500)
+        store.download([track(1), track(2), track(3), track(4)])
+        self.wait(store) { state in
+            return [Int64(1), 2, 3, 4].allSatisfy { state.status(trackId: $0)?.isReady == true || state.status(trackId: $0) == .failed(.limit) }
+        }
+        XCTAssertEqual(store.current.size, 2020)
+        store.removeAll()
+        self.wait(store) { $0.tracks.isEmpty }
+        XCTAssertEqual(self.store().current.limit, 2500)
+        // Asked for again under a greater one, they come.
+        store.setLimit(0)
+        store.download([track(1), track(2), track(3), track(4)])
+        self.wait(store) { $0.size == 4040 }
+    }
+
     func testAnAlbumIsKeptAndDeletedAsAWhole() {
         let _ = self.failures.swap([3: .trackUnavailable])
         let store = self.store()

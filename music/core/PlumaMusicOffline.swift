@@ -33,6 +33,8 @@ public enum PlumaMusicOfflineFailure: Int32, Equatable {
     case unavailable = 1
     /// There is no room on the device.
     case noSpace = 2
+    /// The person's own limit for the downloads is reached.
+    case limit = 3
 }
 
 public enum PlumaMusicOfflineStatus: Equatable {
@@ -82,13 +84,16 @@ public struct PlumaMusicOffline: Equatable {
     /// The last asked for first.
     public let tracks: [PlumaMusicOfflineTrack]
     public let collections: [PlumaMusicOfflineCollection]
+    /// How much may be kept, in bytes; 0 for as much as there is room for.
+    public let limit: Int64
     private let statuses: [Int64: PlumaMusicOfflineStatus]
 
     public static let empty = PlumaMusicOffline(tracks: [], collections: [])
 
-    public init(tracks: [PlumaMusicOfflineTrack], collections: [PlumaMusicOfflineCollection]) {
+    public init(tracks: [PlumaMusicOfflineTrack], collections: [PlumaMusicOfflineCollection], limit: Int64 = 0) {
         self.tracks = tracks
         self.collections = collections
+        self.limit = limit
         self.statuses = Dictionary(tracks.map { ($0.track.id, $0.status) }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -230,6 +235,7 @@ extension PlumaMusicOfflineCollection: PostboxCoding {
 struct PlumaMusicOfflineIndex: Equatable, PostboxCoding {
     var records: [PlumaMusicOfflineRecord] = []
     var collections: [PlumaMusicOfflineCollection] = []
+    var limit: Int64 = 0
 
     init() {
     }
@@ -237,11 +243,18 @@ struct PlumaMusicOfflineIndex: Equatable, PostboxCoding {
     init(decoder: PostboxDecoder) {
         self.records = decoder.decodeObjectArrayWithDecoderForKey("r")
         self.collections = decoder.decodeObjectArrayWithDecoderForKey("c")
+        self.limit = decoder.decodeInt64ForKey("l", orElse: 0)
     }
 
     func encode(_ encoder: PostboxEncoder) {
         encoder.encodeObjectArray(self.records, forKey: "r")
         encoder.encodeObjectArray(self.collections, forKey: "c")
+        encoder.encodeInt64(self.limit, forKey: "l")
+    }
+
+    /// Whether a file of this size is within the limit.
+    func fits(_ size: Int64) -> Bool {
+        return self.limit == 0 || self.records.reduce(size, { $1.fileName == nil ? $0 : $0 + $1.size }) <= self.limit
     }
 
     func index(_ trackId: Int64) -> Int? {
@@ -279,6 +292,9 @@ public final class PlumaMusicOfflineStore {
     static let maxAttempts = 3
     /// How long a track waits for its picture, in seconds.
     static let coverTimeout: Double = 30.0
+
+    /// What a person can choose from; 0 is no limit.
+    public static let limits: [Int64] = [0, 1, 5, 10, 50].map { $0 * 1024 * 1024 * 1024 }
 
     private let queue = Queue(name: "PlumaMusicOffline")
     private let directory: String
@@ -341,7 +357,7 @@ public final class PlumaMusicOfflineStore {
         }
         // A stable order for what was asked for in one second: the list's own.
         let sorted = tracks.enumerated().sorted(by: { ($1.element.date, $0.offset) < ($0.element.date, $1.offset) }).map { $0.element }
-        return PlumaMusicOffline(tracks: sorted, collections: index.collections.sorted(by: { $0.date > $1.date }))
+        return PlumaMusicOffline(tracks: sorted, collections: index.collections.sorted(by: { $0.date > $1.date }), limit: index.limit)
     }
 
     // MARK: What plays
@@ -441,7 +457,17 @@ public final class PlumaMusicOfflineStore {
     public func removeAll() {
         self.queue.async {
             self.modify { index in
-                index = PlumaMusicOfflineIndex()
+                index.records = []
+                index.collections = []
+            }
+        }
+    }
+
+    /// What is kept already stays, over a smaller limit too.
+    public func setLimit(_ limit: Int64) {
+        self.queue.async {
+            self.modify { index in
+                index.limit = limit
             }
         }
     }
@@ -583,6 +609,7 @@ public final class PlumaMusicOfflineStore {
         let source = self.source
         let directory = self.directory
         let queue = self.queue
+        let index = self.indexValue
         self.progress[trackId] = 0.0
         let signal: Signal<Step, NoError> = source.trackFile(trackId)
         |> map(Optional.init)
@@ -592,6 +619,9 @@ public final class PlumaMusicOfflineStore {
             }
             if source.freeSpace() - (result.file.size ?? 0) < PlumaMusicOfflineStore.reservedSpace {
                 return .single(.failed(.noSpace))
+            }
+            if !index.with({ $0.fits(result.file.size ?? 0) }) {
+                return .single(.failed(.limit))
             }
             let resourceId = Int64.random(in: 1 ..< Int64.max - 1)
             // Copies where the file lies as soon as it is whole: the cache may drop it at any time after.
@@ -666,6 +696,16 @@ public final class PlumaMusicOfflineStore {
                     index.records[i].coverName = coverName
                     index.records[i].size = size
                     index.records[i].resourceId = resourceId
+                }
+            }
+        case .failed(.limit):
+            // Nothing more fits: the rest would only say the same.
+            for (trackId, disposable) in self.active {
+                self.finish(trackId, disposable)
+            }
+            self.modify { index in
+                for i in index.records.indices where index.records[i].fileName == nil && index.records[i].failure == nil {
+                    index.records[i].failure = .limit
                 }
             }
         case let .failed(failure):
