@@ -1523,8 +1523,8 @@ class Config:
                 raise PatchError(f"development HTTP host {dev_cdn_http!r} is not an IP address")
 
         # The Music capability (task 143): the version of pluma_music the app
-        # declares, 0 for none. "dev" until the app shows the section's
-        # messages: a build for a real server does not declare it then.
+        # declares, 0 for none. With "dev" a build for a real server does not
+        # declare it.
         self.music = need(app, "PLUMA_MUSIC")
         if self.music not in ("dev", "release"):
             raise PatchError(f"PLUMA_MUSIC {self.music!r}: \"dev\" (only builds for the development server) or \"release\"")
@@ -13911,9 +13911,8 @@ def verify_music(tree):
 # sent them last. So every process of the app that connects declares the same,
 # through BuildConfig.bundleData (MUSIC_PARAMS_SITES).
 #
-# The capability goes out only when the app can show the section's messages:
-# PLUMA_MUSIC in config/app.env is "dev" until then, which declares it in builds
-# for the development server alone; "release" declares it in every build.
+# PLUMA_MUSIC in config/app.env says which builds declare the capability: "dev"
+# those for the development server alone, "release" every build.
 API_SCHEME = "submodules/TelegramApi/swift_scheme.tl"
 MUSIC_CORE_DIR = "submodules/TelegramCore/Sources/PlumaMusic"
 # The tests of music/core on upstream's harness, beside upstream's own
