@@ -30,6 +30,11 @@ public enum PlumaMusicSize {
         case gigabytes
     }
 
+    /// About how many bytes so many seconds take: the average of the server's files (219 kbit/s).
+    public static func estimate(seconds: Int64) -> Int64 {
+        return max(0, seconds) * 219_000 / 8
+    }
+
     public static func rounded(bytes: Int64) -> (value: Double, fractionDigits: Int, unit: Unit) {
         let megabytes = Double(max(0, bytes)) / (1024.0 * 1024.0)
         if megabytes.rounded() < 100.0 {

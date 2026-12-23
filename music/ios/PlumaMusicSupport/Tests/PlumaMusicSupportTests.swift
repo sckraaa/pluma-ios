@@ -334,6 +334,7 @@ final class PlumaMusicPositionTests: XCTestCase {
             return String(format: "%.\(size.fractionDigits)f", size.value) + (size.unit == .megabytes ? " MB" : " GB")
         }
         XCTAssertEqual(text(0), "0 MB")
+        XCTAssertEqual(PlumaMusicSize.estimate(seconds: 200 * 60), 328_500_000)
         XCTAssertEqual(text(1000), "1 MB")
         XCTAssertEqual(text(99 * megabyte), "99 MB")
         XCTAssertEqual(text(100 * megabyte), "0.1 GB")

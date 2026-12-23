@@ -9,9 +9,9 @@ import PlumaMusicSupport
 
 extension PlumaMusicScreenModel {
     /// A part of the library, read again when the library changes.
-    func libraryList(_ filter: PlumaMusicFilter) -> PlumaMusicList {
+    func libraryList(_ filter: PlumaMusicFilter, initial: [PlumaMusicTrack] = []) -> PlumaMusicList {
         let requests = self.music.requests
-        return PlumaMusicList(changed: self.music.library.changed, fetch: { offset in
+        return PlumaMusicList(initial: initial, changed: self.music.library.changed, fetch: { offset in
             return requests.library(filter: filter, offset: offset, limit: PlumaMusicList.pageSize, hash: 0)
             |> mapToSignal { items -> Signal<PlumaMusicItems, PlumaMusicError> in
                 return items.flatMap { .single($0) } ?? .fail(.unavailable)
