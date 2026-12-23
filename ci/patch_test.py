@@ -19,6 +19,7 @@ import unittest.mock
 import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import music_schema  # noqa: E402
 import patch  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -129,10 +130,10 @@ class ConfigTest(unittest.TestCase):
     def test_music(self):
         # The repository's setting: every build declares it.
         self.assertEqual(patch.load_env(ROOT / "config/app.env")["PLUMA_MUSIC"], "release")
-        self.assertEqual(config().music_version, 1)
+        self.assertEqual(config().music_version, music_schema.own()[0])
         dev = {"PLUMA_MUSIC": "dev"}
         self.assertEqual(config(app=dev).music_version, 0)
-        self.assertEqual(config(app=dev, server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1").music_version, 1)
+        self.assertEqual(config(app=dev, server_ipv4="127.0.0.1", dev_cdn_http="127.0.0.1").music_version, music_schema.own()[0])
         for value in ("", "1", "off", "Release"):
             with self.subTest(value=value), self.assertRaisesRegex(patch.PatchError, "PLUMA_MUSIC"):
                 config(app={"PLUMA_MUSIC": value})
@@ -2426,7 +2427,8 @@ class UpstreamTest(unittest.TestCase):
         patch.verify_music_core(tree)
 
     def test_music_is_declared_only_where_it_can_be_shown(self):
-        declared = '    dataDict[@"pluma_music"] = @1;\n'
+        version = music_schema.own()[0]
+        declared = f'    dataDict[@"pluma_music"] = @{version};\n'
         # A build for a real server with PLUMA_MUSIC=dev.
         tree, server = self.run_patch(app={"PLUMA_MUSIC": "dev"})
         self.assertEqual(server.music_version, 0)
@@ -2442,11 +2444,11 @@ class UpstreamTest(unittest.TestCase):
         self.assertEqual(tree.read(patch.BUILD_CONFIG).count(declared), 1)
         self.tearDown()
         tree, release = self.run_patch(app={"PLUMA_MUSIC": "release"})
-        self.assertEqual(release.music_version, 1)
+        self.assertEqual(release.music_version, version)
         config = tree.read(patch.BUILD_CONFIG)
         self.assertEqual(config.count(declared), 1)
         tree.write(patch.BUILD_CONFIG, config.replace(declared, ""))
-        with self.assertRaisesRegex(patch.PatchError, "pluma_music 1 is not declared once"):
+        with self.assertRaisesRegex(patch.PatchError, f"pluma_music {version} is not declared once"):
             patch.verify_music_app(tree, release)
 
     def test_every_process_sends_the_params(self):
