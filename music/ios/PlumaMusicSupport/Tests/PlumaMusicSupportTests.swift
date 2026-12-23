@@ -351,7 +351,7 @@ final class PlumaMusicPositionTests: XCTestCase {
             song(" ", "Nobody", 10.0, 4.0),
             song("Same day", "Band", .nan, 1.0),
         ], playlists: [
-            PlumaMusicSongTable.Playlist(id: "7", title: "Road, \"one\"", songs: [song("B", "Band", 2.0, 1.0), song("", "Nobody", 1.0, 1.0), song("A", "Band", 1.0, 2.0)]),
+            PlumaMusicSongTable.Playlist(id: "7", title: "The \"one\" road", songs: [song("B", "Band", 2.0, 1.0), song("", "Nobody", 1.0, 1.0), song("A", "Band", 1.0, 2.0)]),
             PlumaMusicSongTable.Playlist(id: "8", title: "Nothing", songs: []),
         ])
         XCTAssertEqual(data.flatMap { String(data: $0, encoding: .utf8) }, """
@@ -359,8 +359,8 @@ final class PlumaMusicPositionTests: XCTestCase {
         "Say ""Hi"", again","A, B",0,Favorite,"","apple-library"
         "Old","Band",61500,Favorite,"","apple-library"
         "Same day","Band",0,Favorite,"","apple-library"
-        "B","Band",2000,Playlist,"Road, ""one""","apple-library:7"
-        "A","Band",1000,Playlist,"Road, ""one""","apple-library:7"
+        "B","Band",2000,Playlist,"The ""one"" road","apple-library:7"
+        "A","Band",1000,Playlist,"The ""one"" road","apple-library:7"
 
         """)
         XCTAssertNil(PlumaMusicSongTable.data([]))
