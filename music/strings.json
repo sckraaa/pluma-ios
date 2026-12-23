@@ -3747,16 +3747,16 @@
         "webk": "Pluma.Music.TransferFileText"
       },
       "text": {
-        "en": "Liked tracks, private playlists and long lists are transferred with a file. Save the list as CSV with a service like TuneMyMusic or Soundiiz and choose it here.",
-        "ar": "تُنقل المقاطع المفضلة وقوائم التشغيل الخاصة والقوائم الطويلة عبر ملف. احفظ القائمة بصيغة CSV باستخدام خدمة مثل TuneMyMusic أو Soundiiz ثم اختر الملف هنا.",
-        "de": "Gelikte Titel, private Playlists und lange Listen werden per Datei übertragen. Speichere die Liste mit einem Dienst wie TuneMyMusic oder Soundiiz als CSV und wähle sie hier aus.",
-        "es": "Las canciones que te gustan, las listas privadas y las listas largas se transfieren con un archivo. Guarda la lista en CSV con un servicio como TuneMyMusic o Soundiiz y elígela aquí.",
-        "it": "I brani preferiti, le playlist private e gli elenchi lunghi si trasferiscono con un file. Salva l’elenco in CSV con un servizio come TuneMyMusic o Soundiiz e sceglilo qui.",
-        "ko": "좋아요 표시한 곡, 비공개 플레이리스트, 긴 목록은 파일로 옮깁니다. TuneMyMusic이나 Soundiiz 같은 서비스에서 목록을 CSV로 저장한 뒤 여기에서 선택하세요.",
-        "nl": "Favoriete nummers, privélijsten en lange lijsten zet je over met een bestand. Sla de lijst op als CSV met een dienst als TuneMyMusic of Soundiiz en kies het bestand hier.",
-        "pt-br": "Músicas curtidas, playlists privadas e listas longas são transferidas com um arquivo. Salve a lista em CSV com um serviço como TuneMyMusic ou Soundiiz e escolha o arquivo aqui.",
-        "ru": "Понравившиеся треки, закрытые плейлисты и длинные списки переносятся файлом. Сохраните список в CSV через сервис вроде TuneMyMusic или Soundiiz и выберите его здесь.",
-        "uk": "Уподобані треки, закриті плейлисти й довгі списки переносяться файлом. Збережіть список у CSV через сервіс на кшталт TuneMyMusic або Soundiiz і виберіть його тут."
+        "en": "Save the list as CSV with a service like TuneMyMusic or Soundiiz and choose it here.",
+        "ar": "احفظ القائمة بصيغة CSV باستخدام خدمة مثل TuneMyMusic أو Soundiiz ثم اختر الملف هنا.",
+        "de": "Speichere die Liste mit einem Dienst wie TuneMyMusic oder Soundiiz als CSV und wähle sie hier aus.",
+        "es": "Guarda la lista en CSV con un servicio como TuneMyMusic o Soundiiz y elígela aquí.",
+        "it": "Salva l’elenco in CSV con un servizio come TuneMyMusic o Soundiiz e sceglilo qui.",
+        "ko": "TuneMyMusic이나 Soundiiz 같은 서비스에서 목록을 CSV로 저장한 뒤 여기에서 선택하세요.",
+        "nl": "Sla de lijst op als CSV met een dienst als TuneMyMusic of Soundiiz en kies het bestand hier.",
+        "pt-br": "Salve a lista em CSV com um serviço como TuneMyMusic ou Soundiiz e escolha o arquivo aqui.",
+        "ru": "Сохраните список в CSV через сервис вроде TuneMyMusic или Soundiiz и выберите его здесь.",
+        "uk": "Збережіть список у CSV через сервіс на кшталт TuneMyMusic або Soundiiz і виберіть його тут."
       }
     },
     {
