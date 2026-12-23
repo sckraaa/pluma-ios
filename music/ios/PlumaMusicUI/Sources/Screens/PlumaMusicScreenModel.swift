@@ -64,6 +64,9 @@ final class PlumaMusicScreenModel: ObservableObject {
     @Published private(set) var offline = PlumaMusicOffline.empty
     /// The device has no network: only what is on it plays.
     @Published private(set) var isOffline = false
+    /// The liked tracks are being read, to be downloaded as a whole.
+    @Published private(set) var isAskingLiked = false
+    private let likedDisposable = MetaDisposable()
 
     func isOwnArea(_ point: CGPoint) -> Bool {
         return self.ownAreas.values.contains(where: { $0.contains(point) })
@@ -142,6 +145,7 @@ final class PlumaMusicScreenModel: ObservableObject {
     deinit {
         self.disposables.dispose()
         self.startDisposable.dispose()
+        self.likedDisposable.dispose()
     }
 
     func appeared() {
@@ -213,10 +217,10 @@ final class PlumaMusicScreenModel: ObservableObject {
         }
     }
 
-    func confirm(title: String, text: String, action: String, perform: @escaping () -> Void) {
+    func confirm(title: String, text: String, action: String, isDestructive: Bool = true, perform: @escaping () -> Void) {
         self.controller?.present(textAlertController(context: self.context, title: title, text: text, actions: [
             TextAlertAction(type: .genericAction, title: self.strings.Common_Cancel, action: {}),
-            TextAlertAction(type: .destructiveAction, title: action, action: perform)
+            TextAlertAction(type: isDestructive ? .destructiveAction : .defaultAction, title: action, action: perform)
         ]), in: .window(.root))
     }
 
@@ -289,6 +293,11 @@ final class PlumaMusicScreenModel: ObservableObject {
         return PlumaMusicPlaylistFull(playlist: playlist, count: Int32(tracks.count), tracks: tracks, owner: nil, hash: 0)
     }
 
+    /// The liked tracks that are on the device; none when they were not downloaded as a whole.
+    func offlineLiked() -> [PlumaMusicTrack] {
+        return self.offline.collection(id: .liked).map { self.offlineTracks($0.trackIds) } ?? []
+    }
+
     private func offlineTracks(_ ids: [Int64]) -> [PlumaMusicTrack] {
         return ids.compactMap { self.music.offline.track(id: $0) }
     }
@@ -309,6 +318,77 @@ final class PlumaMusicScreenModel: ObservableObject {
             self.music.offline.download(content, tracks: tracks)
         case .waiting, .loading, .ready:
             self.music.offline.remove(collection: content.id)
+        }
+    }
+
+    /// Downloads the liked tracks, all of them; stops that, keeping what has come; or deletes them from the device. Thousands of
+    /// tracks are gigabytes and hours, so how many there are is said before.
+    func toggleLikedDownload() {
+        let offline = self.music.offline
+        switch self.offline.status(collection: .liked) {
+        case .waiting, .loading:
+            offline.stop(collection: .liked)
+        case let .ready(size):
+            let count = self.offline.collection(id: .liked)?.trackIds.count ?? 0
+            self.confirm(title: self.strings.Pluma_Music_RemoveDownload, text: "\(self.strings.Pluma_Music_Tracks): \(count) · \(self.sizeText(size))", action: self.strings.Common_Delete, perform: {
+                offline.remove(collection: .liked)
+            })
+        case nil, .failed:
+            guard !self.isAskingLiked else {
+                return
+            }
+            self.isAskingLiked = true
+            self.likedDisposable.set((plumaMusicWholeLiked(requests: self.music.requests)
+            |> deliverOnMainQueue).startStrict(next: { [weak self] tracks in
+                self?.isAskingLiked = false
+                self?.confirmLikedDownload(tracks)
+            }, error: { [weak self] _ in
+                guard let self else {
+                    return
+                }
+                self.isAskingLiked = false
+                self.toast(self.strings.Pluma_Music_LoadFailed, isDone: false)
+            }))
+        }
+    }
+
+    private func confirmLikedDownload(_ tracks: [PlumaMusicTrack]) {
+        let missing = tracks.filter { !$0.isUnavailable && !(self.offline.status(trackId: $0.id)?.isReady ?? false) }
+        let offline = self.music.offline
+        guard !missing.isEmpty else {
+            // Each of them is here already.
+            offline.download(.liked, tracks: tracks)
+            return
+        }
+        let size = PlumaMusicSize.estimate(seconds: missing.reduce(0, { $0 + Int64($1.duration) }))
+        self.confirm(title: self.strings.Pluma_Music_DownloadAll, text: "\(self.strings.Pluma_Music_Tracks): \(missing.count) · ≈ \(self.sizeText(size))\n\n\(self.strings.Pluma_Music_DownloadAllText)", action: self.strings.Pluma_Music_Download, isDestructive: false, perform: {
+            offline.download(.liked, tracks: tracks)
+        })
+    }
+
+    /// Of a kept list what was liked since it was downloaded comes too. `page` is its beginning, where the new ones are.
+    func updateLikedDownload(page: [PlumaMusicTrack]) {
+        guard let kept = self.offline.collection(id: .liked) else {
+            return
+        }
+        let ids = Set(kept.trackIds)
+        guard page.contains(where: { !$0.isUnavailable && !ids.contains($0.id) }) else {
+            return
+        }
+        let offline = self.music.offline
+        self.likedDisposable.set(plumaMusicWholeLiked(requests: self.music.requests).startStrict(next: { tracks in
+            offline.update(.liked, tracks: tracks)
+        }))
+    }
+
+    func sizeText(_ bytes: Int64) -> String {
+        let size = PlumaMusicSize.rounded(bytes: bytes)
+        let value = String(format: "%.\(size.fractionDigits)f", locale: Locale(identifier: self.strings.baseLanguageCode), size.value)
+        switch size.unit {
+        case .megabytes:
+            return self.strings.FileSize_MB(value).string
+        case .gigabytes:
+            return self.strings.FileSize_GB(value).string
         }
     }
 

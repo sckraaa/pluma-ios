@@ -29,23 +29,12 @@ struct PlumaMusicDownloadsView: View {
         return result
     }
 
-    private func sizeText(_ bytes: Int64) -> String {
-        let size = PlumaMusicSize.rounded(bytes: bytes)
-        let value = String(format: "%.\(size.fractionDigits)f", locale: Locale(identifier: self.model.strings.baseLanguageCode), size.value)
-        switch size.unit {
-        case .megabytes:
-            return self.model.strings.FileSize_MB(value).string
-        case .gigabytes:
-            return self.model.strings.FileSize_GB(value).string
-        }
-    }
-
     var body: some View {
         let strings = self.model.strings
         let offline = self.model.offline
         let content = self.content
         VStack(spacing: 0.0) {
-            PlumaMusicCollectionHeader(title: strings.Pluma_Music_Downloaded, subtitle: "", detail: content.ready.isEmpty ? "" : "\(strings.Pluma_Music_Tracks): \(content.ready.count) · \(self.sizeText(offline.size))", hasTracks: !content.ready.isEmpty, play: { shuffled in
+            PlumaMusicCollectionHeader(title: strings.Pluma_Music_Downloaded, subtitle: "", detail: content.ready.isEmpty ? "" : "\(strings.Pluma_Music_Tracks): \(content.ready.count) · \(self.model.sizeText(offline.size))", hasTracks: !content.ready.isEmpty, play: { shuffled in
                 self.model.play(content.ready, shuffled: shuffled)
             }, picture: {
                 PlumaMusicOwnCover(playlist: .downloads, side: PlumaMusicCollectionHeader<EmptyView, EmptyView>.side)
@@ -170,6 +159,10 @@ struct PlumaMusicDownloadsView: View {
         case let .playlist(playlist):
             PlumaMusicEntityRow(title: playlist.title, subtitle: count, image: self.model.isOffline ? cover : playlist.cover ?? cover, kind: .playlist, isLast: isLast, action: {
                 self.model.open(.playlist(playlist, isSaved: nil))
+            })
+        case .liked:
+            PlumaMusicEntityRow(title: strings.Pluma_Music_Liked, subtitle: count, image: cover, kind: .playlist, isLast: isLast, action: {
+                self.model.open(.liked)
             })
         }
     }

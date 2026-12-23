@@ -98,7 +98,7 @@ final class PlumaMusicPageScreen: PlumaMusicHostScreen {
         case .history:
             return self.history.flatMap { self.scroll(PlumaMusicOwnTracksView(playlist: .recent, list: $0)) } ?? AnyView(EmptyView())
         case .liked:
-            return self.scroll(PlumaMusicOwnTracksView(playlist: .liked, list: model.libraryList(.tracks)))
+            return self.scroll(PlumaMusicOwnTracksView(playlist: .liked, list: model.libraryList(.tracks, initial: model.offlineLiked())))
         }
     }
 
@@ -262,7 +262,25 @@ private struct PlumaMusicCollectionActions: View {
     }
 }
 
-/// How the download of an album or a playlist goes, under its buttons; nothing when there is nothing to say.
+/// Downloads the liked tracks as a whole.
+private struct PlumaMusicLikedDownloadButton: View {
+    @EnvironmentObject private var model: PlumaMusicScreenModel
+
+    var body: some View {
+        let status: PlumaMusicOfflineStatus? = self.model.isAskingLiked ? .waiting : self.model.offline.status(collection: .liked)
+        let theme = self.model.theme
+        Button {
+            self.model.toggleLikedDownload()
+        } label: {
+            PlumaMusicDownloadSymbol(status: status, color: theme.accent, readyColor: theme.accent, size: 20.0).frame(width: 44.0, height: 44.0).background(theme.fill, in: Circle()).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(self.model.downloadTitle(status)))
+        .accessibilityValue(Text(self.model.downloadText(status) ?? ""))
+    }
+}
+
+/// How the download of an album, a playlist or the liked tracks goes, under its buttons; nothing when there is nothing to say.
 struct PlumaMusicCollectionDownloadText: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     let id: PlumaMusicOfflineContent.Id
@@ -781,6 +799,13 @@ private struct PlumaMusicOwnTracksView: View {
         return self.list.restOfTracks
     }
 
+    /// The list is read from its model: what onChange captures is of the drawing before the change.
+    private func updateDownload() {
+        if self.playlist == .liked, let tracks = self.list.state.value?.tracks {
+            self.model.updateLikedDownload(page: tracks)
+        }
+    }
+
     var body: some View {
         let strings = self.model.strings
         let tracks = self.list.state.value?.tracks ?? []
@@ -791,10 +816,18 @@ private struct PlumaMusicOwnTracksView: View {
             }, picture: {
                 PlumaMusicOwnCover(playlist: self.playlist, side: PlumaMusicCollectionHeader<EmptyView, EmptyView>.side)
             }, extra: {
-                EmptyView()
+                if self.playlist == .liked && !tracks.isEmpty {
+                    PlumaMusicLikedDownloadButton()
+                }
             }, status: {
-                nil
+                self.playlist == .liked ? PlumaMusicCollectionDownloadText(id: .liked) : nil
             })
+            .onChange(of: tracks.first?.id) { _ in
+                self.updateDownload()
+            }
+            .onAppear {
+                self.updateDownload()
+            }
             PlumaMusicLoading(state: self.list.state, retry: { self.list.reload() }) { items in
                 if items.tracks.isEmpty {
                     PlumaMusicNotice(symbol: self.playlist == .liked ? "heart" : "clock", title: strings.Pluma_Music_Empty, text: self.playlist == .liked ? strings.Pluma_Music_EmptyLibraryText : strings.Pluma_Music_EmptyHistoryText)

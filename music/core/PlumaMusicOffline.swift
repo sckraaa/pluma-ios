@@ -7,15 +7,18 @@ import SwiftSignalKit
 // with the account when it is logged out (removeUnusedAccountDirectories). They are found by the track, not by the
 // document: the server drops its copies, and the one on the device plays all the same, without a network too.
 
-/// An album or a playlist kept as a whole.
+/// An album, a playlist or the liked tracks kept as a whole.
 public enum PlumaMusicOfflineContent: Equatable {
     public enum Id: Hashable {
         case album(Int64)
         case playlist(Int64)
+        case liked
     }
 
     case album(PlumaMusicAlbum)
     case playlist(PlumaMusicPlaylist)
+    /// The liked tracks: a list of the library, no object of the server's.
+    case liked
 
     public var id: Id {
         switch self {
@@ -23,6 +26,8 @@ public enum PlumaMusicOfflineContent: Equatable {
             return .album(album.id)
         case let .playlist(playlist):
             return .playlist(playlist.id)
+        case .liked:
+            return .liked
         }
     }
 }
@@ -238,7 +243,9 @@ struct PlumaMusicOfflineRecord: Equatable, PostboxCoding {
 
 extension PlumaMusicOfflineCollection: PostboxCoding {
     public init(decoder: PostboxDecoder) {
-        if decoder.decodeBoolForKey("al", orElse: false) {
+        if decoder.decodeBoolForKey("lk", orElse: false) {
+            self.content = .liked
+        } else if decoder.decodeBoolForKey("al", orElse: false) {
             self.content = .album(PlumaMusicAlbum(decoder: decoder))
         } else {
             self.content = .playlist(PlumaMusicPlaylist(decoder: decoder))
@@ -255,6 +262,8 @@ extension PlumaMusicOfflineCollection: PostboxCoding {
         case let .playlist(playlist):
             playlist.encode(encoder)
             encoder.encodeBool(false, forKey: "al")
+        case .liked:
+            encoder.encodeBool(true, forKey: "lk")
         }
         encoder.encodeInt64Array(self.trackIds, forKey: "ct")
         encoder.encodeInt32(self.date, forKey: "cd")
@@ -319,6 +328,20 @@ public final class PlumaMusicOfflineStore {
     static let maxActive = 2
     /// What is left free on the device whatever is downloaded.
     static let reservedSpace: Int64 = 200 * 1024 * 1024
+    /// A list longer than this is downloaded at a walk, one track in `longListGap` seconds: every one of them is asked of the
+    /// server's source, which shuts out an address that asks for too much, and the music stops for everybody.
+    static let longList = 50
+    static let longListGap: Double = 10.0
+    /// An answer as quick as this came from what the server keeps, and cost its source nothing.
+    static let keptAnswer: Double = 1.0
+    /// The least time between the starts of two downloads, while `waiting` are still to come.
+    static func gap(waiting: Int, answerTime: Double) -> Double {
+        return waiting <= longList || answerTime < keptAnswer ? 0.0 : longListGap
+    }
+
+    /// The index of a long list is a few megabytes: it is written once in this time, not after every track.
+    static let longIndex = 100
+    static let indexInterval: Double = 30.0
     /// How many times a file that broke off is begun again.
     static let maxAttempts = 3
     /// How long a track waits for its picture, in seconds.
@@ -337,6 +360,13 @@ public final class PlumaMusicOfflineStore {
     private var active: [Int64: Disposable] = [:]
     private var progress: [Int64: Float] = [:]
     private var attempts: [Int64: Int] = [:]
+    /// When the last download began, and how long the server took to give its file.
+    private var startedAt: Double?
+    private var answerTime: Double = 0.0
+    private var isStarting = false
+    private var isStartNeeded = false
+    private var nextTimer: SwiftSignalKit.Timer?
+    private var writeTimer: SwiftSignalKit.Timer?
     /// The words of the downloaded tracks, one after the other: those that were asked for since the start.
     private var askedLyrics = Set<Int64>()
     private var isAskingLyrics = false
@@ -371,6 +401,8 @@ public final class PlumaMusicOfflineStore {
             disposable.dispose()
         }
         self.lyricsDisposable.dispose()
+        self.nextTimer?.invalidate()
+        self.writeTimer?.invalidate()
     }
 
     private static func indexPath(_ directory: String) -> String {
@@ -489,6 +521,30 @@ public final class PlumaMusicOfflineStore {
     public func remove(collection id: PlumaMusicOfflineContent.Id) {
         self.queue.async {
             self.modify { index in
+                if id == .liked, let collection = index.collections.first(where: { $0.content.id == id }) {
+                    // Those of a list that was stopped before are kept one by one since then, and go with it now.
+                    let ids = Set(collection.trackIds)
+                    for i in index.records.indices where ids.contains(index.records[i].track.id) {
+                        index.records[i].isSingle = false
+                    }
+                }
+                index.collections.removeAll(where: { $0.content.id == id })
+                index.removeOrphans()
+            }
+        }
+    }
+
+    /// The rest of a list is not downloaded; what has come stays, for it may have taken hours.
+    public func stop(collection id: PlumaMusicOfflineContent.Id) {
+        self.queue.async {
+            self.modify { index in
+                guard let collection = index.collections.first(where: { $0.content.id == id }) else {
+                    return
+                }
+                let ids = Set(collection.trackIds)
+                for i in index.records.indices where index.records[i].fileName != nil && ids.contains(index.records[i].track.id) {
+                    index.records[i].isSingle = true
+                }
                 index.collections.removeAll(where: { $0.content.id == id })
                 index.removeOrphans()
             }
@@ -522,11 +578,13 @@ public final class PlumaMusicOfflineStore {
         }
         let _ = self.indexValue.modify { index in
             var index = index
+            var places = Dictionary(index.records.enumerated().map { ($0.element.track.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
             for track in tracks {
-                if let i = index.index(track.id) {
+                if let i = places[track.id] {
                     index.records[i].isSingle = index.records[i].isSingle || isSingle
                     index.records[i].failure = nil
                 } else if !track.isUnavailable {
+                    places[track.id] = index.records.count
                     index.records.append(PlumaMusicOfflineRecord(track: track, date: date, isSingle: isSingle))
                 }
             }
@@ -544,17 +602,19 @@ public final class PlumaMusicOfflineStore {
         }
     }
 
-    private func modify(_ f: (inout PlumaMusicOfflineIndex) -> Void) {
+    /// `isArrival`: something came by itself, which a long list writes down with what comes after it. An app that is ended
+    /// before that gets it again.
+    private func modify(isArrival: Bool = false, _ f: (inout PlumaMusicOfflineIndex) -> Void) {
         let _ = self.indexValue.modify { index in
             var index = index
             f(&index)
             return index
         }
-        self.changed()
+        self.changed(isArrival: isArrival)
     }
 
     /// Writes the index, lets the files and the downloads go that it no longer has, and goes on with what is to be got.
-    private func changed() {
+    private func changed(isArrival: Bool = false) {
         let index = self.indexValue.with { $0 }
         let ids = Set(index.records.map(\.track.id))
         for (trackId, disposable) in self.active where !ids.contains(trackId) {
@@ -562,8 +622,12 @@ public final class PlumaMusicOfflineStore {
             self.active.removeValue(forKey: trackId)
             self.progress.removeValue(forKey: trackId)
         }
-        self.write(index)
-        self.removeUnknownFiles()
+        if isArrival && index.records.count > PlumaMusicOfflineStore.longIndex {
+            self.writeSoon()
+        } else {
+            self.write(index)
+            self.removeUnknownFiles()
+        }
         self.startNext()
         self.publish()
     }
@@ -572,7 +636,23 @@ public final class PlumaMusicOfflineStore {
         self.statePromise.set(PlumaMusicOfflineStore.state(self.indexValue.with { $0 }, progress: self.progress))
     }
 
+    private func writeSoon() {
+        guard self.writeTimer == nil else {
+            return
+        }
+        let timer = SwiftSignalKit.Timer(timeout: PlumaMusicOfflineStore.indexInterval, repeat: false, completion: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.write(self.indexValue.with { $0 })
+        }, queue: self.queue)
+        self.writeTimer = timer
+        timer.start()
+    }
+
     private func write(_ index: PlumaMusicOfflineIndex) {
+        self.writeTimer?.invalidate()
+        self.writeTimer = nil
         let encoder = PostboxEncoder()
         index.encode(encoder)
         do {
@@ -613,16 +693,53 @@ public final class PlumaMusicOfflineStore {
         }
     }
 
+    /// A track whose file is at hand is done before its `start` returns, and what comes after it is begun here, not inside
+    /// of it: the calls of a long list would not fit on the stack.
     private func startNext() {
-        for record in self.indexValue.with({ $0.records }) {
-            if self.active.count >= PlumaMusicOfflineStore.maxActive {
+        self.isStartNeeded = true
+        if self.isStarting {
+            return
+        }
+        self.isStarting = true
+        while self.isStartNeeded {
+            self.isStartNeeded = false
+            self.startWaiting()
+        }
+        self.isStarting = false
+        self.askLyrics()
+    }
+
+    private func startWaiting() {
+        self.nextTimer?.invalidate()
+        self.nextTimer = nil
+        let records = self.indexValue.with { $0.records }
+        let waiting = records.reduce(0, { $1.fileName == nil && $1.failure == nil && self.active[$1.track.id] == nil ? $0 + 1 : $0 })
+        let isLong = waiting > PlumaMusicOfflineStore.longList
+        for record in records {
+            if self.active.count >= (isLong ? 1 : PlumaMusicOfflineStore.maxActive) {
                 break
+            }
+            let gap = PlumaMusicOfflineStore.gap(waiting: waiting, answerTime: self.answerTime)
+            if gap > 0.0, let startedAt = self.startedAt {
+                let left = startedAt + gap - CFAbsoluteTimeGetCurrent()
+                if left > 0.0 {
+                    let timer = SwiftSignalKit.Timer(timeout: min(left, gap), repeat: false, completion: { [weak self] in
+                        self?.startNext()
+                        self?.publish()
+                    }, queue: self.queue)
+                    self.nextTimer = timer
+                    timer.start()
+                    break
+                }
             }
             if record.fileName == nil, record.failure == nil, self.active[record.track.id] == nil {
                 self.start(record.track)
+                if self.isStartNeeded {
+                    // The list is another one by now.
+                    break
+                }
             }
         }
-        self.askLyrics()
     }
 
     /// Gets the words of what is on the device and has none yet: of the tracks downloaded just now, and by an older build.
@@ -636,14 +753,17 @@ public final class PlumaMusicOfflineStore {
         self.lyricsDisposable.set((self.source.lyrics(trackId)
         |> take(1)
         |> deliverOn(self.queue)).start(next: { [weak self] lyrics in
-            self?.modify { index in
+            self?.modify(isArrival: true) { index in
                 if let i = index.index(trackId), !lyrics.lines.isEmpty {
                     index.records[i].lyrics = lyrics
                 }
             }
         }, completed: { [weak self] in
-            self?.isAskingLyrics = false
-            self?.askLyrics()
+            // Not from inside of this answer: those of a long list would not fit on the stack.
+            self?.queue.justDispatch {
+                self?.isAskingLyrics = false
+                self?.askLyrics()
+            }
         }))
     }
 
@@ -675,7 +795,15 @@ public final class PlumaMusicOfflineStore {
         let queue = self.queue
         let index = self.indexValue
         self.progress[trackId] = 0.0
-        let signal: Signal<Step, NoError> = source.trackFile(trackId)
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        self.startedAt = startedAt
+        // Until the server answers: the source is being asked.
+        self.answerTime = .greatestFiniteMagnitude
+        let signal: Signal<Step, NoError> = (source.trackFile(trackId)
+        |> deliverOn(queue)
+        |> afterNext { [weak self] _ in
+            self?.answerTime = CFAbsoluteTimeGetCurrent() - startedAt
+        })
         |> map(Optional.init)
         |> mapToSignal { result -> Signal<Step, PlumaMusicError> in
             guard let result else {
@@ -752,7 +880,7 @@ public final class PlumaMusicOfflineStore {
             return
         case let .done(track, mimeType, fileName, coverName, size, resourceId):
             self.finish(trackId, disposable)
-            self.modify { index in
+            self.modify(isArrival: true) { index in
                 if let i = index.index(trackId) {
                     index.records[i].track = track
                     index.records[i].mimeType = mimeType
@@ -762,19 +890,19 @@ public final class PlumaMusicOfflineStore {
                     index.records[i].resourceId = resourceId
                 }
             }
-        case .failed(.limit):
+        case let .failed(failure) where failure == .limit || failure == .noSpace:
             // Nothing more fits: the rest would only say the same.
             for (trackId, disposable) in self.active {
                 self.finish(trackId, disposable)
             }
             self.modify { index in
                 for i in index.records.indices where index.records[i].fileName == nil && index.records[i].failure == nil {
-                    index.records[i].failure = .limit
+                    index.records[i].failure = failure
                 }
             }
         case let .failed(failure):
             self.finish(trackId, disposable)
-            self.modify { index in
+            self.modify(isArrival: true) { index in
                 if let i = index.index(trackId) {
                     index.records[i].failure = failure
                 }

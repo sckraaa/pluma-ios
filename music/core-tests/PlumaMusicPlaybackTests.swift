@@ -341,6 +341,41 @@ final class PlumaMusicOfflineTests: XCTestCase {
         XCTAssertEqual(self.files, [])
     }
 
+    func testTheLikedTracksAreKeptAsAWhole() {
+        let store = self.store()
+        let all = (1 ... 120).map { track(Int64($0)) }
+        // The end of the list goes two at a time.
+        let _ = self.held.swap([111, 112])
+        store.download(.liked, tracks: all)
+        self.wait(store) { $0.status(trackId: 111) == .loading(0.0) }
+        // Stopped: what has come stays, the rest is not waited for.
+        store.stop(collection: .liked)
+        self.wait(store) { $0.collections.isEmpty && $0.tracks.count == 110 }
+        XCTAssertEqual(store.current.size, 111100)
+        // The index has all of it, though it is not written after every track of a long list.
+        XCTAssertEqual(self.store().current.tracks.count, 110)
+
+        let _ = self.held.swap([])
+        self.requested.swap([])
+        store.download(.liked, tracks: all)
+        self.wait(store) { $0.status(collection: .liked) == .ready(121200) }
+        XCTAssertEqual(self.requested.with { $0 }, Array(111 ... 120))
+        // One liked since then comes with the page.
+        store.update(.liked, tracks: [track(121)] + all)
+        self.wait(store) { $0.status(trackId: 121)?.isReady ?? false }
+        XCTAssertEqual(self.store().current.collection(id: .liked)?.trackIds.count, 121)
+        store.remove(collection: .liked)
+        self.wait(store) { $0.tracks.isEmpty }
+        XCTAssertEqual(self.files, [])
+    }
+
+    func testALongListSparesTheSource() {
+        XCTAssertEqual(PlumaMusicOfflineStore.gap(waiting: 12, answerTime: 5.0), 0.0)
+        XCTAssertEqual(PlumaMusicOfflineStore.gap(waiting: 2000, answerTime: 5.0), 10.0)
+        // What the server keeps costs the source nothing.
+        XCTAssertEqual(PlumaMusicOfflineStore.gap(waiting: 2000, answerTime: 0.3), 0.0)
+    }
+
     func testAPlaylistFollowsItsChanges() {
         let playlist = PlumaMusicPlaylist(id: 51, accessHash: 52, ownerId: PeerId(1), isCreator: true, title: "Playlist", about: nil, cover: nil, tracksCount: 2, duration: 200, date: 1)
         let store = self.store()
