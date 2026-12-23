@@ -1866,6 +1866,7 @@ def patch(tree, c):
     patch_identity(tree)
     patch_support(tree)
     patch_birthdays(tree)
+    patch_app_badge(tree)
     patch_read_date(tree)
     patch_saved_tags(tree)
     patch_premium_stickers(tree)
@@ -2851,6 +2852,21 @@ READ_DATE_BADGE = src(" " * 20, """
     // pluma: no badge offering Premium where it is not sold.
     showReadBadge = !PremiumConfiguration.with(appConfiguration: self.item.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
 """)
+
+
+ROOT_CONTROLLER = "submodules/TelegramUI/Sources/TelegramRootController.swift"
+APP_BADGE_OLD = src(" " * 16, """
+    context.sharedContext.mainWindow?.setForceBadgeHidden(!value)
+""")
+APP_BADGE = src(" " * 16, """
+    // pluma: the badge above the notch names Telegram, so it stays hidden.
+    context.sharedContext.mainWindow?.setForceBadgeHidden(true)
+""")
+
+
+def patch_app_badge(tree):
+    """iPhones with a notch show a "TELEGRAM" badge above the tabs."""
+    tree.replace(ROOT_CONTROLLER, APP_BADGE_OLD, APP_BADGE)
 
 
 def patch_read_date(tree):
