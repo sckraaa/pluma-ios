@@ -154,6 +154,30 @@ public struct PlumaMusicOffline: Equatable {
     }
 }
 
+private struct PlumaMusicStoredLyrics: PostboxCoding {
+    let lyrics: PlumaMusicLyrics
+
+    init(_ lyrics: PlumaMusicLyrics) {
+        self.lyrics = lyrics
+    }
+
+    init(decoder: PostboxDecoder) {
+        let isSynced = decoder.decodeBoolForKey("s", orElse: false)
+        let texts = decoder.decodeStringArrayForKey("t")
+        // In milliseconds, as the server gives them.
+        let times = decoder.decodeInt32ArrayForKey("m")
+        self.lyrics = PlumaMusicLyrics(isSynced: isSynced, lines: texts.enumerated().map { index, text in
+            return PlumaMusicLyrics.Line(time: isSynced && times.indices.contains(index) && times[index] >= 0 ? Double(times[index]) / 1000.0 : nil, text: text)
+        })
+    }
+
+    func encode(_ encoder: PostboxEncoder) {
+        encoder.encodeBool(self.lyrics.isSynced, forKey: "s")
+        encoder.encodeStringArray(self.lyrics.lines.map(\.text), forKey: "t")
+        encoder.encodeInt32Array(self.lyrics.lines.map { $0.time.flatMap { Int32($0 * 1000.0) } ?? -1 }, forKey: "m")
+    }
+}
+
 /// What the index keeps of a track. Every field decodes to a default, as in the messages (PlumaMusicModels.swift).
 struct PlumaMusicOfflineRecord: Equatable, PostboxCoding {
     var track: PlumaMusicTrack
@@ -169,6 +193,8 @@ struct PlumaMusicOfflineRecord: Equatable, PostboxCoding {
     /// read under it.
     var resourceId: Int64
     var failure: PlumaMusicOfflineFailure?
+    /// The words, for the player without a network; nil until they are there.
+    var lyrics: PlumaMusicLyrics?
 
     init(track: PlumaMusicTrack, date: Int32, isSingle: Bool) {
         self.track = track
@@ -180,6 +206,7 @@ struct PlumaMusicOfflineRecord: Equatable, PostboxCoding {
         self.size = 0
         self.resourceId = 0
         self.failure = nil
+        self.lyrics = nil
     }
 
     init(decoder: PostboxDecoder) {
@@ -192,6 +219,7 @@ struct PlumaMusicOfflineRecord: Equatable, PostboxCoding {
         self.size = decoder.decodeInt64ForKey("oz", orElse: 0)
         self.resourceId = decoder.decodeInt64ForKey("or", orElse: 0)
         self.failure = decoder.decodeOptionalInt32ForKey("ox").flatMap(PlumaMusicOfflineFailure.init(rawValue:))
+        self.lyrics = (decoder.decodeObjectForKey("ol", decoder: { PlumaMusicStoredLyrics(decoder: $0) }) as? PlumaMusicStoredLyrics)?.lyrics
     }
 
     func encode(_ encoder: PostboxEncoder) {
@@ -204,6 +232,7 @@ struct PlumaMusicOfflineRecord: Equatable, PostboxCoding {
         encoder.encodeInt64(self.size, forKey: "oz")
         encoder.encodeInt64(self.resourceId, forKey: "or")
         encoder.encodePlumaOptional(self.failure?.rawValue, forKey: "ox")
+        encoder.encodePlumaOptional(self.lyrics.flatMap(PlumaMusicStoredLyrics.init), forKey: "ol")
     }
 }
 
@@ -280,6 +309,8 @@ struct PlumaMusicOfflineSource {
     let load: (_ file: TelegramMediaFile) -> Signal<PlumaMusicOfflineLoad, NoError>
     /// Ends without a copy when there is no picture to be had.
     let loadCover: (_ cover: TelegramMediaImage) -> Signal<(String) -> Bool, NoError>
+    /// Ends without the words when nobody has them.
+    var lyrics: (_ trackId: Int64) -> Signal<PlumaMusicLyrics, NoError> = { _ in .complete() }
     let freeSpace: () -> Int64
 }
 
@@ -306,6 +337,10 @@ public final class PlumaMusicOfflineStore {
     private var active: [Int64: Disposable] = [:]
     private var progress: [Int64: Float] = [:]
     private var attempts: [Int64: Int] = [:]
+    /// The words of the downloaded tracks, one after the other: those that were asked for since the start.
+    private var askedLyrics = Set<Int64>()
+    private var isAskingLyrics = false
+    private let lyricsDisposable = MetaDisposable()
 
     public var state: Signal<PlumaMusicOffline, NoError> {
         return self.statePromise.get()
@@ -335,6 +370,7 @@ public final class PlumaMusicOfflineStore {
         for disposable in self.active.values {
             disposable.dispose()
         }
+        self.lyricsDisposable.dispose()
     }
 
     private static func indexPath(_ directory: String) -> String {
@@ -397,6 +433,11 @@ public final class PlumaMusicOfflineStore {
             return nil
         }
         return self.cover(record).flatMap { record.track.withCover($0) } ?? record.track
+    }
+
+    /// The words that are kept with a track.
+    public func lyrics(trackId: Int64) -> PlumaMusicLyrics? {
+        return self.indexValue.with { index in index.index(trackId).flatMap { index.records[$0].lyrics } }
     }
 
     // MARK: Changes
@@ -581,6 +622,29 @@ public final class PlumaMusicOfflineStore {
                 self.start(record.track)
             }
         }
+        self.askLyrics()
+    }
+
+    /// Gets the words of what is on the device and has none yet: of the tracks downloaded just now, and by an older build.
+    private func askLyrics() {
+        guard !self.isAskingLyrics, self.active.isEmpty, let record = self.indexValue.with({ $0.records }).first(where: { $0.fileName != nil && $0.lyrics == nil && !self.askedLyrics.contains($0.track.id) }) else {
+            return
+        }
+        let trackId = record.track.id
+        self.askedLyrics.insert(trackId)
+        self.isAskingLyrics = true
+        self.lyricsDisposable.set((self.source.lyrics(trackId)
+        |> take(1)
+        |> deliverOn(self.queue)).start(next: { [weak self] lyrics in
+            self?.modify { index in
+                if let i = index.index(trackId), !lyrics.lines.isEmpty {
+                    index.records[i].lyrics = lyrics
+                }
+            }
+        }, completed: { [weak self] in
+            self?.isAskingLyrics = false
+            self?.askLyrics()
+        }))
     }
 
     /// Where the files are put; it is made before the first of them.
@@ -802,7 +866,9 @@ private func plumaLoadResource(mediaBox: MediaBox, reference: MediaResourceRefer
 extension PlumaMusicOfflineStore {
     convenience init(account: Account) {
         let mediaBox = account.postbox.mediaBox
+        let postbox = account.postbox
         let network = account.network
+        let accountPeerId = account.peerId
         let files = account.mediaReferenceRevalidationContext.plumaMusicFiles
         let basePath = account.basePath
         let directory = basePath + "/pluma-music"
@@ -821,6 +887,11 @@ extension PlumaMusicOfflineStore {
                 if case let .done(copy) = load {
                     return .single(copy)
                 }
+                return .complete()
+            }
+        }, lyrics: { trackId in
+            return PlumaMusicRequests(postbox: postbox, network: network, accountPeerId: accountPeerId, files: files).lyrics(trackId: trackId)
+            |> `catch` { _ -> Signal<PlumaMusicLyrics, NoError> in
                 return .complete()
             }
         }, freeSpace: {

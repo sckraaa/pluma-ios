@@ -20,7 +20,7 @@ import music_schema  # noqa: E402
 
 # The server's tools/tllayergen/schema/pluma_own.tl. A new version of the file
 # comes with its new hash.
-OWN_SHA256 = "e028e04d4dec6a30204720054b9c7652a409083eb5953d59ab401916587e5947"
+OWN_SHA256 = "4c244c818a6c0759767b32594eaf8394f6034309f52bf65a8dd3420bf58de8de"
 
 SCHEME = """boolFalse#bc799737 = Bool;
 boolTrue#997275b5 = Bool;
@@ -63,7 +63,7 @@ class OwnTest(unittest.TestCase):
 
     def test_every_id_is_the_crc32_of_its_line(self):
         version, constructors, functions = music_schema.own()
-        self.assertEqual((version, len(constructors), len(functions)), (1, 49, 22))
+        self.assertEqual((version, len(constructors), len(functions)), (2, 50, 26))
         for line in constructors + functions:
             with self.subTest(line=line):
                 self.assertEqual(int(re.match(r"[\w.]+#([0-9a-f]{8}) ", line).group(1), 16), music_schema.line_id(line))
@@ -76,6 +76,14 @@ class OwnTest(unittest.TestCase):
         self.assertEqual(music_schema.line_id("inputUser#f21158c6 user_id:long access_hash:long = InputUser;"), 0xF21158C6)
         self.assertEqual(music_schema.line_id("inputFile#f52ff27f id:long parts:int name:string md5_checksum:string = InputFile;"), 0xF52FF27F)
 
+    def test_a_later_version_adds_to_the_first(self):
+        line = "plumaMusic.two id:long = Bool"
+        more = own_text() + "// capability: music 4\n\n---functions---\n\n" + line.replace(" ", "#%08x " % music_schema.zlib.crc32(line.encode()), 1) + ";\n"
+        version, constructors, functions = music_schema.own(more)
+        self.assertEqual((version, len(constructors), len(functions)), (4, 1, 2))
+        with self.assertRaisesRegex(music_schema.SchemaError, "neither under"):
+            music_schema.own(more.replace("music 4\n\n---functions---", "music 4"))
+
     def test_a_wrong_file_is_refused(self):
         self.assertEqual(music_schema.own(own_text())[0], 3)
         first = re.search(r"plumaOne#([0-9a-f]{8})", own_text()).group(1)
@@ -83,8 +91,8 @@ class OwnTest(unittest.TestCase):
             ((("id:long data", "id:int data"),), "its CRC32 is"),
             (((first, "00000001"),), "its CRC32 is"),
             ((("// capability: music 3\n", ""),), "under no capability"),
-            ((("capability: music", "capability: video"),), "only one section"),
-            ((("---functions---", "// capability: music 4\n---functions---"),), "only one section"),
+            ((("capability: music", "capability: video"),), "a new version of the capability"),
+            ((("---functions---", "// capability: music 3\n---functions---"),), "a new version of the capability"),
             ((("plumaOne#", "someOne#"),), "a name of Pluma's own"),
             (((" = PlumaOne;", " = PlumaOne"),), "not a line of a schema"),
             ((("---functions---\n", "---functions---\n---functions---\n"),), "a second"),

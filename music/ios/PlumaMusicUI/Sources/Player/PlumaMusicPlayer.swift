@@ -196,6 +196,24 @@ final class PlumaMusicPlayer {
         self.context?.sharedContext.mediaManager.playlistControl(.playback(.togglePlayPause), type: .music)
     }
 
+    /// Goes to the track before this one, wherever this one is: the button "previous" of the app's player goes back to the
+    /// beginning first.
+    func previousTrack() {
+        guard let mediaManager = self.context?.sharedContext.mediaManager, let playlist = mediaManager.plumaMusicPlaylist else {
+            return
+        }
+        playlist.control(.previous)
+        mediaManager.playlistControl(.playback(.play), type: .music)
+    }
+
+    /// Goes on from where the account stopped listening.
+    func resume(_ place: PlumaMusicPlace) {
+        guard let track = place.track else {
+            return
+        }
+        self.play(track, in: place.queue, position: PlumaMusicPosition.takeOver(Double(place.position), duration: Double(track.duration)), shuffle: false)
+    }
+
     /// Whether there is a queue of the section to add to.
     var hasQueue: Bool {
         return self.currentState != nil && self.playlist != nil && self.playlist === self.context?.sharedContext.mediaManager.plumaMusicPlaylist

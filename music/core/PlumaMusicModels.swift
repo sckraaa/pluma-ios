@@ -154,6 +154,8 @@ public struct PlumaMusicPlaylist: Equatable, PostboxCoding {
     public let ownerId: EnginePeer.Id
     /// Whether the playlist is this account's. The server leaves it out of messages, which many people read.
     public let isCreator: Bool
+    /// The cover is a picture its owner chose; without it the app draws one from the covers of the tracks.
+    public let hasOwnCover: Bool
     public let title: String
     public let about: String?
     public let cover: TelegramMediaImage?
@@ -162,11 +164,12 @@ public struct PlumaMusicPlaylist: Equatable, PostboxCoding {
     public let duration: Int32
     public let date: Int32
 
-    public init(id: Int64, accessHash: Int64, ownerId: EnginePeer.Id, isCreator: Bool, title: String, about: String?, cover: TelegramMediaImage?, tracksCount: Int32, duration: Int32, date: Int32) {
+    public init(id: Int64, accessHash: Int64, ownerId: EnginePeer.Id, isCreator: Bool, hasOwnCover: Bool = false, title: String, about: String?, cover: TelegramMediaImage?, tracksCount: Int32, duration: Int32, date: Int32) {
         self.id = id
         self.accessHash = accessHash
         self.ownerId = ownerId
         self.isCreator = isCreator
+        self.hasOwnCover = hasOwnCover
         self.title = title
         self.about = about
         self.cover = cover
@@ -180,6 +183,7 @@ public struct PlumaMusicPlaylist: Equatable, PostboxCoding {
         self.accessHash = decoder.decodeInt64ForKey("h", orElse: 0)
         self.ownerId = PeerId(decoder.decodeInt64ForKey("o", orElse: 0))
         self.isCreator = decoder.decodeBoolForKey("m", orElse: false)
+        self.hasOwnCover = decoder.decodeBoolForKey("oc", orElse: false)
         self.title = decoder.decodeStringForKey("t", orElse: "")
         self.about = decoder.decodeOptionalStringForKey("a")
         self.cover = decoder.decodeObjectForKey("c") as? TelegramMediaImage
@@ -193,6 +197,7 @@ public struct PlumaMusicPlaylist: Equatable, PostboxCoding {
         encoder.encodeInt64(self.accessHash, forKey: "h")
         encoder.encodeInt64(self.ownerId.toInt64(), forKey: "o")
         encoder.encodeBool(self.isCreator, forKey: "m")
+        encoder.encodeBool(self.hasOwnCover, forKey: "oc")
         encoder.encodeString(self.title, forKey: "t")
         encoder.encodePlumaOptional(self.about, forKey: "a")
         encoder.encodePlumaOptional(self.cover, forKey: "c")
@@ -251,6 +256,7 @@ extension PlumaMusicPlaylist {
                 accessHash: data.accessHash,
                 ownerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(data.ownerId)),
                 isCreator: (data.flags & (1 << 0)) != 0,
+                hasOwnCover: (data.flags & (1 << 3)) != 0,
                 title: data.title,
                 about: data.about,
                 cover: data.cover.flatMap { telegramMediaImageFromApiPhoto($0) },

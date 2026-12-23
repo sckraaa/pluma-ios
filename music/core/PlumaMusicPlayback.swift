@@ -28,6 +28,25 @@ public extension PlumaMusicTrack {
         .withUpdatedAttributes(other + [self.audioAttribute(duration: file.duration.flatMap { $0 >= 1.0 ? Int($0) : nil })])
         .withUpdatedPreviewRepresentations(self.cover?.representations ?? [])
     }
+
+    /// The video of the track's clip as a music file of the app's player, which plays the sound of it as it does any
+    /// other; the picture is shown by the section's player. An attribute of a video would make it a video of a chat.
+    func clipFile(_ clip: TelegramMediaFile) -> TelegramMediaFile {
+        var attributes: [TelegramMediaFileAttribute] = [self.audioAttribute(duration: clip.duration.flatMap { $0 >= 1.0 ? Int($0) : nil })]
+        if let dimensions = clip.dimensions {
+            attributes.append(.ImageSize(size: dimensions))
+        }
+        return clip
+        .withUpdatedAttributes(attributes)
+        .withUpdatedPreviewRepresentations(self.cover?.representations ?? [])
+    }
+}
+
+public extension TelegramMediaFile {
+    /// Whether the player's file is the clip of a track (PlumaMusicTrack.clipFile).
+    var isPlumaClip: Bool {
+        return self.mimeType.hasPrefix("video/")
+    }
 }
 
 public extension Message {

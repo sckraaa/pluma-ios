@@ -96,6 +96,16 @@ final class PlumaMusicList: ObservableObject {
             add(&self.artists, page.artists, { $0.id })
             add(&self.playlists, page.playlists, { $0.id })
         }
+
+        /// The artists and the albums that had no picture take the ones of a later answer.
+        mutating func takePictures(of page: PlumaMusicItems) {
+            self.artists = self.artists.map { artist in
+                return artist.photo != nil ? artist : page.artists.first(where: { $0.id == artist.id && $0.photo != nil }) ?? artist
+            }
+            self.albums = self.albums.map { album in
+                return album.cover != nil ? album : page.albums.first(where: { $0.id == album.id && $0.cover != nil }) ?? album
+            }
+        }
     }
 
     typealias Fetch = (_ offset: String) -> Signal<PlumaMusicItems, PlumaMusicError>
@@ -106,14 +116,18 @@ final class PlumaMusicList: ObservableObject {
     @Published private(set) var isLoadingMore = false
 
     private let fetch: Fetch
+    /// Whether the first page is read again until the pictures of its artists and albums are there.
+    private let awaitsPictures: Bool
+    private let picturesDisposable = MetaDisposable()
     private var nextOffset: String?
     private let disposable = MetaDisposable()
     private let moreDisposable = MetaDisposable()
     private var changedDisposable: Disposable?
 
     /// `changed`: when it comes, the list is read again.
-    init(changed: Signal<Void, NoError>? = nil, fetch: @escaping Fetch) {
+    init(changed: Signal<Void, NoError>? = nil, awaitsPictures: Bool = false, fetch: @escaping Fetch) {
         self.fetch = fetch
+        self.awaitsPictures = awaitsPictures
         self.reload()
         if let changed {
             self.changedDisposable = (changed
@@ -126,6 +140,7 @@ final class PlumaMusicList: ObservableObject {
     deinit {
         self.disposable.dispose()
         self.moreDisposable.dispose()
+        self.picturesDisposable.dispose()
         self.changedDisposable?.dispose()
     }
 
@@ -144,10 +159,41 @@ final class PlumaMusicList: ObservableObject {
             items.append(page)
             self.nextOffset = page.nextOffset
             self.state = .ready(items)
+            if self.awaitsPictures {
+                self.awaitPictures(attempt: 0)
+            }
         }, error: { [weak self] error in
             if let self, self.state.value == nil {
                 self.state = .failed(error)
             }
+        }))
+    }
+
+    /// The server finds the pictures of what it has just met after it has answered.
+    private static let pictureDelays: [Double] = [1.5, 3.0, 6.0, 12.0]
+
+    private func awaitPictures(attempt: Int) {
+        guard attempt < PlumaMusicList.pictureDelays.count, let items = self.state.value, items.artists.contains(where: { $0.photo == nil }) || items.albums.contains(where: { $0.cover == nil }) else {
+            self.picturesDisposable.set(nil)
+            return
+        }
+        let later: Signal<PlumaMusicItems, PlumaMusicError> = .complete()
+        |> delay(PlumaMusicList.pictureDelays[attempt], queue: .mainQueue())
+        self.picturesDisposable.set((later
+        |> then(self.fetch(""))
+        |> map(Optional.init)
+        |> `catch` { _ -> Signal<PlumaMusicItems?, NoError> in
+            return .single(nil)
+        }
+        |> deliverOnMainQueue).startStrict(next: { [weak self] page in
+            guard let self else {
+                return
+            }
+            if let page, case var .ready(items) = self.state {
+                items.takePictures(of: page)
+                self.state = .ready(items)
+            }
+            self.awaitPictures(attempt: attempt + 1)
         }))
     }
 

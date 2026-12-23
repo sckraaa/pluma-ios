@@ -36,9 +36,10 @@ final class PlumaMusicPlayerScreen: PlumaMusicHostScreen, OverlayAudioPlayerCont
         self.playerModel.closed = { [weak self] in
             self?.dismiss()
         }
-        self.playerModel.clipFailed = { [weak self] in
+        self.playerModel.clipFailed = { [weak self] isNone in
             if let self {
-                self.model.toast(self.model.strings.Pluma_Music_ClipUnavailable, isDone: false)
+                PlumaMusicHaptic.error()
+                self.model.toast(isNone ? self.model.strings.Pluma_Music_NoClip : self.model.strings.Pluma_Music_ClipUnavailable, isDone: false)
             }
         }
     }
@@ -58,8 +59,8 @@ final class PlumaMusicPlayerScreen: PlumaMusicHostScreen, OverlayAudioPlayerCont
     }
 
     override func makeContent() -> AnyView {
-        return AnyView(PlumaMusicPlayerView(player: self.playerModel, openClip: { [weak self] file in
-            self?.openClip(file)
+        return AnyView(PlumaMusicPlayerView(player: self.playerModel, openClip: { [weak self] in
+            self?.openClip()
         }, share: { [weak self] in
             self?.share()
         }))
@@ -81,24 +82,12 @@ final class PlumaMusicPlayerScreen: PlumaMusicHostScreen, OverlayAudioPlayerCont
         }
     }
 
-    /// The clip is a video of Pluma's own, seen in the app's viewer of videos.
-    private func openClip(_ file: TelegramMediaFile) {
-        let messageId = EngineMessage.Id(peerId: self.context.account.peerId, namespace: Namespaces.Message.Local, id: Int32.max - 1)
-        let message = EngineRawMessage(stableId: 0, stableVersion: 0, id: messageId, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 0, flags: [], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: "", attributes: [], media: [file], peers: EngineSimpleDictionary(), associatedMessages: EngineSimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
-        let _ = self.context.sharedContext.openChatMessage(OpenChatMessageParams(context: self.context, chatLocation: nil, chatFilterTag: nil, chatLocationContextHolder: nil, message: message, standalone: true, copyProtected: true, reverseMessageGalleryOrder: false, navigationController: self.navigationController as? NavigationController, dismissInput: {
-        }, present: { [weak self] controller, arguments, _ in
-            self?.present(controller, in: .window(.root), with: arguments)
-        }, transitionNode: { _, _, _ in
-            return nil
-        }, addToTransitionSurface: { _ in
-        }, openUrl: { _ in
-        }, openPeer: { _, _ in
-        }, callPeer: { _, _ in
-        }, openConferenceCall: { _ in
-        }, enqueueMessage: { _ in
-        }, sendSticker: nil, sendEmoji: nil, setupTemporaryHiddenMedia: { _, _, _ in
-        }, chatAvatarHiddenMedia: { _, _ in
-        }))
+    private func openClip() {
+        if self.playerModel.isFullScreen {
+            return
+        }
+        self.playerModel.isFullScreen = true
+        self.present(PlumaMusicClipScreen(context: self.context, player: self.playerModel), in: .window(.root))
     }
 }
 
@@ -108,7 +97,7 @@ private struct PlumaMusicPlayerView: View {
 
     @EnvironmentObject private var model: PlumaMusicScreenModel
     @ObservedObject var player: PlumaMusicPlayerModel
-    let openClip: (TelegramMediaFile) -> Void
+    let openClip: () -> Void
     let share: () -> Void
 
     @State private var dragged: Double?
@@ -133,6 +122,9 @@ private struct PlumaMusicPlayerView: View {
                 self.content(item)
                 Capsule().fill(self.ink.opacity(0.25)).frame(width: 36.0, height: 5.0).padding(.top, 6.0).accessibilityHidden(true)
                 self.forwardButton
+                if item.track?.hasClip ?? false || self.player.wantsClip {
+                    PlumaMusicClipSwitch(player: self.player, ink: self.ink).padding(.top, 18.0).transition(.opacity)
+                }
             } else {
                 self.model.theme.background
             }
@@ -146,7 +138,9 @@ private struct PlumaMusicPlayerView: View {
         let isLow = self.model.size.height < 640.0
         return VStack(spacing: 0.0) {
             if isCover {
-                self.cover(item)
+                PlumaMusicStage(player: self.player, item: item, margin: PlumaMusicPlayerView.side, isPlaying: self.isPlaying, openFullScreen: self.openClip, cover: { side in
+                    self.picture(item, side: side, radius: PlumaMusicTheme.cardRadius)
+                })
                 self.titleRow(item, isCompact: false).padding(.top, 4.0)
             } else {
                 self.titleRow(item, isCompact: true)
@@ -203,20 +197,9 @@ private struct PlumaMusicPlayerView: View {
 
     @ViewBuilder private func picture(_ item: PlumaMusicPlayerModel.Item, side: CGFloat, radius: CGFloat) -> some View {
         if let track = item.track {
-            PlumaMusicCover(image: track.cover, kind: .track, side: side, radius: radius)
+            PlumaMusicCover(track: track, side: side, radius: radius)
         } else {
             PlumaMusicPlayerArt(model: self.model, item: item.playlistItem, side: side, radius: radius).frame(width: side, height: side).id(item.key)
-        }
-    }
-
-    private func cover(_ item: PlumaMusicPlayerModel.Item) -> some View {
-        GeometryReader { geometry in
-            let side = max(1.0, floor(min(geometry.size.width - PlumaMusicPlayerView.side * 2.0, geometry.size.height - 24.0)))
-            self.picture(item, side: side, radius: PlumaMusicTheme.cardRadius)
-            .shadow(color: .black.opacity(0.35), radius: 28.0, y: 16.0)
-            .scaleEffect(self.isPlaying ? 1.0 : 0.8)
-            .animation(.spring(response: 0.5, dampingFraction: 0.7), value: self.isPlaying)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -235,12 +218,12 @@ private struct PlumaMusicPlayerView: View {
             }
             VStack(alignment: .leading, spacing: isCompact ? 1.0 : 2.0) {
                 HStack(spacing: 6.0) {
-                    Text(item.title).font(.system(size: isCompact ? 16.0 : 21.0, weight: .semibold)).foregroundColor(self.ink).lineLimit(1)
+                    PlumaMusicLine(text: item.title, font: .system(size: isCompact ? 16.0 : 21.0, weight: .semibold), color: self.ink)
                     if item.track?.isExplicit ?? false {
                         Image(systemName: "e.square.fill").font(.system(size: 13.0)).foregroundColor(self.ink.opacity(0.6)).accessibilityLabel(Text(strings.Pluma_Music_Explicit))
                     }
                 }
-                Text(self.player.isWaiting ? strings.Pluma_Music_Preparing : item.performer).font(.system(size: isCompact ? 15.0 : 20.0)).foregroundColor(self.ink.opacity(0.7)).lineLimit(1)
+                Text(item.performer).font(.system(size: isCompact ? 15.0 : 20.0)).foregroundColor(self.ink.opacity(0.7)).lineLimit(1)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8.0)
@@ -350,23 +333,6 @@ private struct PlumaMusicPlayerView: View {
                 self.paneButton(.lyrics, "quote.bubble", strings.Pluma_Music_Lyrics)
                 Spacer(minLength: 0.0)
             }
-            if item.track?.hasClip ?? false {
-                Button {
-                    self.player.openClip(self.openClip)
-                } label: {
-                    ZStack {
-                        if self.player.isPreparingClip {
-                            ProgressView().progressViewStyle(CircularProgressViewStyle(tint: self.ink))
-                        } else {
-                            self.bottomSymbol("play.rectangle")
-                        }
-                    }
-                    .frame(width: 46.0, height: 36.0)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text(self.player.isPreparingClip ? strings.Pluma_Music_ClipPreparing : strings.Pluma_Music_Clip))
-                Spacer(minLength: 0.0)
-            }
             PlumaMusicRoutePicker(color: UIColor(self.ink.opacity(0.65))).frame(width: 46.0, height: 36.0)
             Spacer(minLength: 0.0)
             if let track = item.track {
@@ -379,26 +345,12 @@ private struct PlumaMusicPlayerView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, PlumaMusicPlayerView.side + 4.0)
-        .overlay(alignment: .top) {
-            if self.player.isPreparingClip {
-                Text(strings.Pluma_Music_ClipPreparing).font(.system(size: 13.0, weight: .medium)).foregroundColor(self.ink)
-                .padding(.horizontal, 12.0)
-                .frame(height: 28.0)
-                .background(.ultraThinMaterial, in: Capsule())
-                .offset(y: -34.0)
-                .transition(.opacity)
-                .accessibilityHidden(true)
-            }
-        }
-    }
-
-    private func bottomSymbol(_ name: String) -> some View {
-        Image(systemName: name).font(.system(size: 19.0, weight: .semibold)).foregroundColor(self.ink.opacity(0.65)).frame(width: 46.0, height: 36.0).contentShape(Rectangle())
     }
 
     private func paneButton(_ pane: PlumaMusicPlayerModel.Pane, _ symbol: String, _ title: String) -> some View {
         let isOn = self.player.pane == pane
         return Button {
+            PlumaMusicHaptic.tick()
             withAnimation(PlumaMusicPlayerView.spring) {
                 self.player.pane = isOn ? .cover : pane
             }
@@ -438,9 +390,9 @@ private struct PlumaMusicPlayerBackdrop: View {
             let side = max(geometry.size.width, geometry.size.height) * 1.2
             ZStack {
                 (self.model.theme.isDark ? Color(rgb: 0x1C1C1D) : Color.white)
-                if let cover = self.item.track?.cover {
+                if let track = self.item.track {
                     // A small picture is enough for a blur.
-                    PlumaMusicCover(image: cover, kind: .track, side: 96.0, radius: 0.0, isPlain: true)
+                    PlumaMusicCover(track: track, side: 96.0, radius: 0.0, isPlain: true)
                     .scaleEffect(side / 96.0)
                     .blur(radius: 60.0, opaque: true)
                 }
@@ -505,14 +457,18 @@ private struct PlumaMusicLyricsView: View {
                     ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                         if lyrics.isSynced {
                             Button {
-                                if let time = line.time {
+                                if let time = line.time, !self.player.isClipOn {
                                     self.scrolledTime = 0.0
-                                    self.player.seek(to: time)
+                                    self.player.sing(from: index, at: time)
+                                    // The line may be the one that is sung already: nothing else would move the words.
+                                    withAnimation(.easeInOut(duration: 0.4)) {
+                                        proxy.scrollTo(index, anchor: focus)
+                                    }
                                 }
                             } label: {
                                 Text(line.text.isEmpty ? "♪" : line.text)
                                 .font(.system(size: 28.0, weight: .bold))
-                                .foregroundColor(self.ink.opacity(index == current ? 1.0 : 0.35))
+                                .foregroundColor(self.ink.opacity(index == current ? 1.0 : (self.player.isClipOn ? 0.9 : 0.35)))
                                 .multilineTextAlignment(.leading)
                                 .scaleEffect(index == current ? 1.0 : 0.97, anchor: .leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -646,9 +602,13 @@ private struct PlumaMusicQueueView: View {
 
     private func row(_ row: PlumaMusicPlayerModel.QueueRow) -> some View {
         HStack(spacing: 12.0) {
-            PlumaMusicCover(image: row.cover, kind: .track, side: 44.0, radius: PlumaMusicTheme.pictureRadius)
+            if let track = row.track {
+                PlumaMusicCover(track: track, side: 44.0, radius: PlumaMusicTheme.pictureRadius)
+            } else {
+                PlumaMusicCover(image: row.cover, kind: .track, side: 44.0, radius: PlumaMusicTheme.pictureRadius)
+            }
             VStack(alignment: .leading, spacing: 1.0) {
-                Text(row.title).font(.system(size: 16.0)).foregroundColor(self.ink).lineLimit(1)
+                PlumaMusicLine(text: row.title, font: .system(size: 16.0), color: self.ink)
                 Text(row.performer).font(.system(size: 14.0)).foregroundColor(self.ink.opacity(0.6)).lineLimit(1)
             }
             Spacer(minLength: 0.0)

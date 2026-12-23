@@ -386,3 +386,7 @@ ci/build.sh sim                      # out/pluma-ios-<version>-1-simulator.zip
 ## License
 
 Telegram publishes the app under the GNU GPL v2 or later ([telegram.org/apps](https://telegram.org/apps)). The scripts of this repository are under the GPL v2 as well ([LICENSE](LICENSE)). A build is GPL software too: its source is the pinned upstream commit together with this repository's patch.
+
+## Release notes
+
+`release/notes.en.txt` and `release/notes.ru.txt` are what the update screen and the site say about the next release. Every pull request that changes the app writes them anew, in both languages and in the words of the people who use it; while the previous text is not released yet, it is extended instead. `ci/notes.sh` checks it on every pull request. A change nobody can notice ends its last commit with `Release-notes: none`.

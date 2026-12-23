@@ -39,13 +39,11 @@ final class PlumaMusicPageScreen: PlumaMusicHostScreen {
     override func presentationDataUpdated(_ presentationData: PresentationData) {
         let strings = presentationData.strings
         switch self.page {
-        case .album, .albumOfTrack, .artist, .playlist, .mix:
+        case .album, .albumOfTrack, .artist, .playlist, .mix, .downloads, .history, .liked:
             // The name stands large on the page, and comes to the bar when it has scrolled away (PlumaMusicBarTitle).
             break
         case let .tracks(title, _), let .albums(title, _):
             self.title = title
-        case .downloads:
-            self.title = strings.Pluma_Music_Downloaded
         case let .chart(_, kind):
             self.title = plumaMusicKindTitle(kind, strings: strings)
         case .libraryTracks:
@@ -56,8 +54,6 @@ final class PlumaMusicPageScreen: PlumaMusicHostScreen {
             self.title = strings.Pluma_Music_Artists
         case .libraryPlaylists:
             self.title = strings.Pluma_Music_Playlists
-        case .history:
-            self.title = strings.Pluma_Music_History
         }
     }
 
@@ -96,7 +92,9 @@ final class PlumaMusicPageScreen: PlumaMusicHostScreen {
         case .libraryPlaylists:
             return self.scroll(PlumaMusicLibraryPart(model: model, filter: .playlists))
         case .history:
-            return self.history.flatMap { self.scroll(PlumaMusicHistoryView(list: $0)) } ?? AnyView(EmptyView())
+            return self.history.flatMap { self.scroll(PlumaMusicOwnTracksView(playlist: .recent, list: $0)) } ?? AnyView(EmptyView())
+        case .liked:
+            return self.scroll(PlumaMusicOwnTracksView(playlist: .liked, list: model.libraryList(.tracks)))
         }
     }
 
@@ -127,7 +125,7 @@ final class PlumaMusicPageScreen: PlumaMusicHostScreen {
 }
 
 /// The head of an album, a playlist or a mix: the picture, the names, the buttons.
-private struct PlumaMusicCollectionHeader<Picture: View, Extra: View>: View {
+struct PlumaMusicCollectionHeader<Picture: View, Extra: View>: View {
     static var side: CGFloat {
         return 260.0
     }
@@ -181,7 +179,7 @@ private struct PlumaMusicCollectionHeader<Picture: View, Extra: View>: View {
 }
 
 /// A round button under the names of a page: the heart, the menu.
-private struct PlumaMusicPageSymbol: View {
+struct PlumaMusicPageSymbol: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     let name: String
 
@@ -191,7 +189,7 @@ private struct PlumaMusicPageSymbol: View {
 }
 
 /// "Songs: 12 · 48 minutes"
-private func plumaMusicDetail(model: PlumaMusicScreenModel, tracksCount: Int32, duration: Int32, first: [String] = []) -> String {
+func plumaMusicDetail(model: PlumaMusicScreenModel, tracksCount: Int32, duration: Int32, first: [String] = []) -> String {
     var parts = first
     parts.append("\(model.strings.Pluma_Music_Tracks): \(tracksCount)")
     if duration >= 60 {
@@ -200,12 +198,12 @@ private func plumaMusicDetail(model: PlumaMusicScreenModel, tracksCount: Int32, 
     return parts.filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
-private func plumaMusicDuration(_ tracks: [PlumaMusicTrack]) -> Int32 {
+func plumaMusicDuration(_ tracks: [PlumaMusicTrack]) -> Int32 {
     return tracks.reduce(0, { $0 &+ $1.duration })
 }
 
 /// The actions of a whole list.
-private struct PlumaMusicListMenu: View {
+struct PlumaMusicListMenu: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     let tracks: [PlumaMusicTrack]
 
@@ -261,7 +259,7 @@ private struct PlumaMusicCollectionActions: View {
 }
 
 /// How the download of an album or a playlist goes, under its buttons; nothing when there is nothing to say.
-private struct PlumaMusicCollectionDownloadText: View {
+struct PlumaMusicCollectionDownloadText: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     let id: PlumaMusicOfflineContent.Id
 
@@ -581,6 +579,7 @@ private struct PlumaMusicPlaylistView: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     @StateObject private var value: PlumaMusicValue<PlumaMusicPlaylistFull>
     @StateObject private var library: PlumaMusicPlaylistSearch
+    @StateObject private var pictures = PlumaMusicPictureChooser()
     @State private var isSaved: Bool
     let known: PlumaMusicPlaylist
     /// A playlist of a message may be in the library or not: the library is asked.
@@ -616,7 +615,6 @@ private struct PlumaMusicPlaylistView: View {
                         PlumaMusicNotice(symbol: "music.note", title: strings.Pluma_Music_Empty, text: strings.Pluma_Music_EmptyPlaylistText)
                     } else {
                         LazyVStack(spacing: 0.0) {
-                            PlumaMusicHairline().padding(.leading, PlumaMusicTheme.margin + 60.0)
                             ForEach(full.tracks, id: \.id) { track in
                                 PlumaMusicTrackRow(track: track, isLast: track.id == full.tracks.last?.id, remove: full.playlist.isCreator ? {
                                     self.remove(track, from: full.playlist)
@@ -705,6 +703,20 @@ private struct PlumaMusicPlaylistView: View {
                 PlumaMusicListMenu(tracks: tracks)
                 if playlist.isCreator {
                     Divider()
+                    Button {
+                        self.pictures.choose(from: self.model.context.sharedContext.mainWindow, chosen: { picture in
+                            self.model.setCover(playlist, picture: picture)
+                        })
+                    } label: {
+                        Label(strings.Pluma_Music_ChooseCover, systemImage: "photo")
+                    }
+                    if playlist.hasOwnCover {
+                        Button {
+                            self.model.setCover(playlist, picture: nil)
+                        } label: {
+                            Label(strings.Pluma_Music_AutomaticCover, systemImage: "arrow.counterclockwise")
+                        }
+                    }
                     Button(role: .destructive) {
                         self.delete(playlist)
                     } label: {
@@ -747,6 +759,53 @@ private final class PlumaMusicPlaylistSearch: ObservableObject {
         |> deliverOnMainQueue).startStrict(next: { _ in
             found()
         }))
+    }
+}
+
+/// The liked tracks or the ones listened to lately, as a playlist.
+private struct PlumaMusicOwnTracksView: View {
+    @EnvironmentObject private var model: PlumaMusicScreenModel
+    let playlist: PlumaMusicOwnPlaylist
+    @StateObject private var list: PlumaMusicList
+
+    init(playlist: PlumaMusicOwnPlaylist, list: @autoclosure @escaping () -> PlumaMusicList) {
+        self.playlist = playlist
+        self._list = StateObject(wrappedValue: list())
+    }
+
+    private var more: Signal<[PlumaMusicTrack], NoError>? {
+        return self.list.restOfTracks
+    }
+
+    var body: some View {
+        let strings = self.model.strings
+        let tracks = self.list.state.value?.tracks ?? []
+        let count = max(self.list.state.value?.count ?? 0, Int32(tracks.count))
+        VStack(spacing: 0.0) {
+            PlumaMusicCollectionHeader(title: self.playlist.title(strings), subtitle: self.playlist == .liked ? strings.Pluma_Music_LikedText : "", detail: tracks.isEmpty ? "" : "\(strings.Pluma_Music_Tracks): \(count)", hasTracks: !tracks.isEmpty, play: { shuffled in
+                self.model.play(tracks, shuffled: shuffled, more: self.more)
+            }, picture: {
+                PlumaMusicOwnCover(playlist: self.playlist, side: PlumaMusicCollectionHeader<EmptyView, EmptyView>.side)
+            }, extra: {
+                EmptyView()
+            }, status: {
+                nil
+            })
+            PlumaMusicLoading(state: self.list.state, retry: { self.list.reload() }) { items in
+                if items.tracks.isEmpty {
+                    PlumaMusicNotice(symbol: self.playlist == .liked ? "heart" : "clock", title: strings.Pluma_Music_Empty, text: self.playlist == .liked ? strings.Pluma_Music_EmptyLibraryText : strings.Pluma_Music_EmptyHistoryText)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0.0) {
+                        ForEach(items.tracks, id: \.id) { track in
+                            PlumaMusicTrackRow(track: track, isLast: track.id == items.tracks.last?.id, action: {
+                                self.model.tap(track, in: items.tracks, more: self.playlist == .liked ? self.more : nil)
+                            })
+                        }
+                        PlumaMusicListEnd(list: self.list, loaded: items.tracks.count)
+                    }
+                }
+            }
+        }
     }
 }
 

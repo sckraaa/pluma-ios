@@ -7,6 +7,29 @@ import SwiftSignalKit
 import TelegramPresentationData
 import AccountContext
 
+/// Tells the screen where a view with swipes of its own is.
+struct PlumaMusicOwnArea: View {
+    @EnvironmentObject private var model: PlumaMusicScreenModel
+    let name: String
+
+    var body: some View {
+        GeometryReader { geometry in
+            let frame = geometry.frame(in: .global)
+            Color.clear
+            .onAppear {
+                self.model.ownAreas[self.name] = frame
+            }
+            .onChange(of: frame) { frame in
+                self.model.ownAreas[self.name] = frame
+            }
+            .onDisappear {
+                self.model.ownAreas[self.name] = nil
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 /// A screen of the app with a view of the section in it. The app's bars are the app's; the view gets the room they take
 /// (PlumaMusicScreenModel.insets) and leaves it itself, so its content scrolls under them.
 class PlumaMusicHostScreen: ViewController {
@@ -85,7 +108,13 @@ class PlumaMusicHostScreen: ViewController {
 
         // A drag along a shelf is the shelf's; one from the screen's edge still goes back.
         self.displayNode.view.interactiveTransitionGestureRecognizerTest = { [weak self] point in
-            guard let self, let view = self.displayNode.view.hitTest(point, with: nil) else {
+            guard let self else {
+                return false
+            }
+            if self.model.isOwnArea(self.displayNode.view.convert(point, to: nil)) {
+                return true
+            }
+            guard let view = self.displayNode.view.hitTest(point, with: nil) else {
                 return false
             }
             return plumaMusicScrollsSideways(view, inside: self.displayNode.view)
@@ -128,7 +157,7 @@ private struct PlumaMusicHostRoot: View {
     }
 }
 
-private func plumaMusicScrollsSideways(_ view: UIView, inside root: UIView) -> Bool {
+func plumaMusicScrollsSideways(_ view: UIView, inside root: UIView) -> Bool {
     var current: UIView? = view
     while let view = current, view !== root {
         if let scrollView = view as? UIScrollView, scrollView.isScrollEnabled, scrollView.contentSize.width > scrollView.bounds.width + 1.0 {

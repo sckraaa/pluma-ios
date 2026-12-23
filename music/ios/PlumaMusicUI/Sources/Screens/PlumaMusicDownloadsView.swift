@@ -29,57 +29,54 @@ struct PlumaMusicDownloadsView: View {
         return result
     }
 
+    private func sizeText(_ bytes: Int64) -> String {
+        let size = PlumaMusicSize.rounded(bytes: bytes)
+        let value = String(format: "%.\(size.fractionDigits)f", locale: Locale(identifier: self.model.strings.baseLanguageCode), size.value)
+        switch size.unit {
+        case .megabytes:
+            return self.model.strings.FileSize_MB(value).string
+        case .gigabytes:
+            return self.model.strings.FileSize_GB(value).string
+        }
+    }
+
     var body: some View {
         let strings = self.model.strings
         let offline = self.model.offline
-        if offline.tracks.isEmpty {
-            PlumaMusicNotice(symbol: "arrow.down.circle", title: strings.Pluma_Music_Empty, text: strings.Pluma_Music_DownloadsEmptyText)
-        } else {
-            let content = self.content
-            LazyVStack(alignment: .leading, spacing: 0.0) {
-                if !content.ready.isEmpty {
-                    PlumaMusicPlayButtons(play: { shuffled in
-                        self.model.play(content.ready, shuffled: shuffled)
-                    })
-                    .padding(.top, 8.0)
-                }
-                if !content.active.isEmpty {
-                    PlumaMusicShelfHeader(title: strings.Pluma_Music_Downloading)
-                    ForEach(content.active, id: \.track.id) { item in
-                        self.active(item, isLast: item.track.id == content.active.last?.track.id)
+        let content = self.content
+        VStack(spacing: 0.0) {
+            PlumaMusicCollectionHeader(title: strings.Pluma_Music_Downloaded, subtitle: "", detail: content.ready.isEmpty ? "" : "\(strings.Pluma_Music_Tracks): \(content.ready.count) · \(self.sizeText(offline.size))", hasTracks: !content.ready.isEmpty, play: { shuffled in
+                self.model.play(content.ready, shuffled: shuffled)
+            }, picture: {
+                PlumaMusicOwnCover(playlist: .downloads, side: PlumaMusicCollectionHeader<EmptyView, EmptyView>.side)
+            }, extra: {
+                self.menu(offline)
+            }, status: {
+                nil
+            })
+            if offline.tracks.isEmpty {
+                PlumaMusicNotice(symbol: "arrow.down.circle", title: strings.Pluma_Music_Empty, text: strings.Pluma_Music_DownloadsEmptyText)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0.0) {
+                    if !content.active.isEmpty {
+                        PlumaMusicShelfHeader(title: strings.Pluma_Music_Downloading)
+                        ForEach(content.active, id: \.track.id) { item in
+                            self.active(item, isLast: item.track.id == content.active.last?.track.id)
+                        }
+                    }
+                    self.collections(strings.Pluma_Music_Albums, offline.collections.filter { $0.isAlbum })
+                    self.collections(strings.Pluma_Music_Playlists, offline.collections.filter { !$0.isAlbum })
+                    if !content.ready.isEmpty {
+                        if !content.active.isEmpty || !offline.collections.isEmpty {
+                            PlumaMusicShelfHeader(title: strings.Pluma_Music_Tracks)
+                        }
+                        ForEach(content.ready, id: \.id) { track in
+                            PlumaMusicTrackRow(track: track, isLast: track.id == content.ready.last?.id, action: {
+                                self.model.tap(track, in: content.ready)
+                            })
+                        }
                     }
                 }
-                self.collections(strings.Pluma_Music_Albums, offline.collections.filter { $0.isAlbum })
-                self.collections(strings.Pluma_Music_Playlists, offline.collections.filter { !$0.isAlbum })
-                if !content.ready.isEmpty {
-                    PlumaMusicShelfHeader(title: strings.Pluma_Music_Tracks)
-                    ForEach(content.ready, id: \.id) { track in
-                        PlumaMusicTrackRow(track: track, isLast: track.id == content.ready.last?.id, action: {
-                            self.model.tap(track, in: content.ready)
-                        })
-                    }
-                    Text("\(strings.Pluma_Music_Tracks): \(content.ready.count) · \(dataSizeString(offline.size, formatting: DataSizeStringFormatting(presentationData: self.model.presentationData)))")
-                    .font(self.model.theme.font(15.0)).foregroundColor(self.model.theme.secondary)
-                    .padding(.horizontal, PlumaMusicTheme.margin)
-                    .padding(.top, 14.0)
-                }
-                Text(strings.Pluma_Music_DownloadedMusicText)
-                .font(self.model.theme.font(13.0)).foregroundColor(self.model.theme.secondary)
-                .padding(.horizontal, PlumaMusicTheme.margin)
-                .padding(.top, 14.0)
-                self.limit(offline.limit)
-                .padding(.top, 10.0)
-                Button {
-                    self.model.confirm(title: strings.Pluma_Music_RemoveAllDownloads, text: strings.Pluma_Music_RemoveAllDownloadsText, action: strings.Common_Delete, perform: {
-                        self.model.music.offline.removeAll()
-                    })
-                } label: {
-                    Text(strings.Pluma_Music_RemoveAllDownloads).font(self.model.theme.font(17.0)).foregroundColor(self.model.theme.destructive)
-                    .frame(maxWidth: .infinity, minHeight: 50.0, alignment: .leading)
-                    .padding(.horizontal, PlumaMusicTheme.margin)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -91,25 +88,32 @@ struct PlumaMusicDownloadsView: View {
         return dataSizeString(limit, formatting: DataSizeStringFormatting(presentationData: self.model.presentationData))
     }
 
-    private func limit(_ current: Int64) -> some View {
-        let theme = self.model.theme
+    /// How much of the device the music may take, and freeing it.
+    private func menu(_ offline: PlumaMusicOffline) -> some View {
+        let strings = self.model.strings
         return Menu {
-            Picker(self.model.strings.Pluma_Music_DownloadsLimit, selection: Binding(get: { current }, set: { self.model.music.offline.setLimit($0) })) {
-                ForEach(PlumaMusicOfflineStore.limits, id: \.self) { limit in
-                    Text(self.limitText(limit)).tag(limit)
+            Menu {
+                Picker(strings.Pluma_Music_DownloadsLimit, selection: Binding(get: { offline.limit }, set: { self.model.music.offline.setLimit($0) })) {
+                    ForEach(PlumaMusicOfflineStore.limits, id: \.self) { limit in
+                        Text(self.limitText(limit)).tag(limit)
+                    }
+                }
+            } label: {
+                Label("\(strings.Pluma_Music_DownloadsLimit) · \(self.limitText(offline.limit))", systemImage: "internaldrive")
+            }
+            if !offline.tracks.isEmpty {
+                Button(role: .destructive) {
+                    self.model.confirm(title: strings.Pluma_Music_RemoveAllDownloads, text: strings.Pluma_Music_RemoveAllDownloadsText, action: strings.Common_Delete, perform: {
+                        self.model.music.offline.removeAll()
+                    })
+                } label: {
+                    Label(strings.Pluma_Music_RemoveAllDownloads, systemImage: "trash")
                 }
             }
         } label: {
-            HStack(spacing: 12.0) {
-                Text(self.model.strings.Pluma_Music_DownloadsLimit).foregroundColor(theme.primary)
-                Spacer(minLength: 8.0)
-                Text(self.limitText(current)).foregroundColor(theme.secondary)
-            }
-            .font(theme.font(17.0))
-            .frame(maxWidth: .infinity, minHeight: 50.0)
-            .padding(.horizontal, PlumaMusicTheme.margin)
-            .contentShape(Rectangle())
+            PlumaMusicPageSymbol(name: "ellipsis")
         }
+        .accessibilityLabel(Text(strings.Common_More))
     }
 
     @ViewBuilder private func collections(_ title: String, _ list: [PlumaMusicOfflineCollection]) -> some View {
@@ -124,7 +128,7 @@ struct PlumaMusicDownloadsView: View {
     private func active(_ item: PlumaMusicOfflineTrack, isLast: Bool) -> some View {
         let theme = self.model.theme
         return HStack(spacing: 12.0) {
-            PlumaMusicCover(image: item.track.cover, kind: .track, side: 48.0, radius: PlumaMusicTheme.pictureRadius)
+            PlumaMusicCover(track: item.track, side: 48.0, radius: PlumaMusicTheme.pictureRadius)
             VStack(alignment: .leading, spacing: 1.0) {
                 Text(item.track.title).font(theme.font(17.0)).foregroundColor(theme.primary).lineLimit(1)
                 Text(self.model.downloadText(item.status) ?? item.track.performer).font(theme.font(15.0).monospacedDigit()).foregroundColor(theme.secondary).lineLimit(2)

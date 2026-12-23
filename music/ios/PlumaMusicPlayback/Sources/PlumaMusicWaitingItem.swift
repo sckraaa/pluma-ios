@@ -73,6 +73,7 @@ public final class PlumaMusicMessageTracks {
     private let currentDisposable = MetaDisposable()
     private let nextDisposable = MetaDisposable()
     private var replacedDisposable: Disposable?
+    private var clipDisposable: Disposable?
 
     /// `changed`: a message has its document now. `failed`: the current one has none; `goesOn`, the next one is to play.
     public init(context: AccountContext, changed: @escaping () -> Void, failed: @escaping (_ goesOn: Bool) -> Void) {
@@ -84,9 +85,16 @@ public final class PlumaMusicMessageTracks {
         |> deliverOnMainQueue).startStrict(next: { [weak self] trackId in
             self?.fileReplaced(trackId: trackId)
         })
+        self.clipDisposable = (PlumaMusicClipPlayback.shared.changed
+        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+            if let self, self.currentTrack != nil {
+                self.changed()
+            }
+        })
     }
 
     deinit {
+        self.clipDisposable?.dispose()
         self.currentDisposable.dispose()
         self.nextDisposable.dispose()
         self.replacedDisposable?.dispose()
@@ -94,6 +102,9 @@ public final class PlumaMusicMessageTracks {
 
     /// The message with its track as a music file, with the sound if it has come.
     public func message(_ message: EngineRawMessage) -> EngineRawMessage {
+        if message.id == self.currentMessageId, let track = message.plumaTrackMedia?.track, let clip = PlumaMusicClipPlayback.shared.file(of: track.id, accountId: self.accountId) {
+            return message.withUpdatedMedia([clip])
+        }
         return message.withPlumaTrackAsFile(message.plumaTrackMedia.flatMap { self.files[$0.track.id] })
     }
 
@@ -104,6 +115,7 @@ public final class PlumaMusicMessageTracks {
     /// The player has come to `current`, and `next` follows; true while `current` has no document yet.
     public func update(current: EngineRawMessage?, next: EngineRawMessage?) -> Bool {
         assert(Queue.mainQueue().isCurrent())
+        PlumaMusicClipPlayback.shared.moved(to: current?.plumaTrackMedia?.track.id, accountId: self.accountId)
         guard let current, let track = current.plumaTrackMedia?.track else {
             if let current {
                 self.currentMessageId = current.id

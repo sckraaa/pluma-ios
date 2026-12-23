@@ -58,7 +58,18 @@ final class PlumaMusicPlayerModel: ObservableObject {
     @Published private(set) var isQueueEditable = false
     @Published private(set) var lyrics: Lyrics = .loading
     @Published private(set) var lyricsLine: Int?
+    /// The person asked for the clip of this track; it may be on its way.
+    @Published private(set) var wantsClip = false
     @Published private(set) var isPreparingClip = false
+    /// The clip plays in the place of the song.
+    @Published private(set) var isClipOn = false
+    @Published private(set) var clipPicture: PlumaMusicClipPicture?
+    /// Its first frame is there.
+    @Published private(set) var isClipShown = false
+    @Published private(set) var clipAspect: CGFloat = 16.0 / 9.0
+    /// The picture is on the whole screen, not in the player.
+    @Published var isFullScreen = false
+    let travel = PlumaMusicTravel()
     @Published var pane: Pane = .cover {
         didSet {
             self.loadLyricsIfNeeded()
@@ -68,7 +79,8 @@ final class PlumaMusicPlayerModel: ObservableObject {
 
     /// There is nothing in the player any more.
     var closed: (() -> Void)?
-    var clipFailed: (() -> Void)?
+    /// `isNone`: the track has no clip, not only now.
+    var clipFailed: ((_ isNone: Bool) -> Void)?
 
     private var stateDisposable: Disposable?
     private let queueDisposable = MetaDisposable()
@@ -77,6 +89,9 @@ final class PlumaMusicPlayerModel: ObservableObject {
     private var lyricsTrackId: Int64?
     private let trackDisposable = MetaDisposable()
     private let clipDisposable = MetaDisposable()
+    private var pictureDisposable: Disposable?
+    private let pictureReadyDisposable = MetaDisposable()
+    private var foregroundDisposable: Disposable?
     private var lyricsTimer: SwiftSignalKit.Timer?
     private var chatLocationContextHolder = Atomic<ChatLocationContextHolder?>(value: nil)
 
@@ -87,6 +102,19 @@ final class PlumaMusicPlayerModel: ObservableObject {
         |> deliverOnMainQueue).startStrict(next: { [weak self] value in
             self?.update(value)
         })
+        self.pictureDisposable = (PlumaMusicClipPlayback.shared.picture
+        |> deliverOnMainQueue).startStrict(next: { [weak self] picture in
+            self?.updatePicture(picture)
+        })
+        var isFirst = true
+        self.foregroundDisposable = (context.sharedContext.applicationBindings.applicationInForeground
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] isInForeground in
+            if isInForeground && !isFirst {
+                self?.cameBack()
+            }
+            isFirst = false
+        })
     }
 
     deinit {
@@ -95,6 +123,9 @@ final class PlumaMusicPlayerModel: ObservableObject {
         self.lyricsDisposable.dispose()
         self.trackDisposable.dispose()
         self.clipDisposable.dispose()
+        self.pictureDisposable?.dispose()
+        self.pictureReadyDisposable.dispose()
+        self.foregroundDisposable?.dispose()
         self.lyricsTimer?.invalidate()
     }
 
@@ -126,12 +157,14 @@ final class PlumaMusicPlayerModel: ObservableObject {
             self.item = Item(key: key, track: known, title: title ?? "", performer: performer ?? "", playlistItem: state.item, messageId: messageId)
             self.isWaiting = isWaiting
             if isNew {
+                self.wantsClip = false
                 self.isPreparingClip = false
                 self.clipDisposable.set(nil)
                 self.refreshTrack(track)
                 self.loadLyricsIfNeeded()
             }
         }
+        self.updateClip(state.item)
         self.status = state.status
         if self.order != state.order {
             self.order = state.order
@@ -248,15 +281,31 @@ final class PlumaMusicPlayerModel: ObservableObject {
     }
 
     func toggle() {
+        PlumaMusicHaptic.tap()
         self.control(.playback(.togglePlayPause))
     }
 
     func next() {
+        PlumaMusicHaptic.tick()
+        self.travel.direction = 1.0
         self.control(.next)
     }
 
     func previous() {
+        PlumaMusicHaptic.tick()
+        self.travel.direction = -1.0
         self.control(.previous)
+        // The queue goes on by itself from here.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.travel.direction = 1.0
+        }
+    }
+
+    /// Some seconds on, or back, within the track.
+    func jump(by seconds: Double) {
+        if let status = self.status {
+            self.seek(to: PlumaMusicPosition.jump(from: status.position(), by: seconds, duration: status.duration > 0.0 ? status.duration : Double(self.item?.track?.duration ?? 0)))
+        }
     }
 
     func seek(to position: Double) {
@@ -298,8 +347,14 @@ final class PlumaMusicPlayerModel: ObservableObject {
             return
         }
         self.lyricsTrackId = track.id
-        self.lyrics = .loading
         self.lyricsLine = nil
+        // The words that came with a downloaded track are there without the network.
+        if let lyrics = self.context.engine.plumaMusicOffline.lyrics(trackId: track.id) {
+            self.lyrics = .ready(lyrics)
+            self.lyricsDisposable.set(nil)
+            return
+        }
+        self.lyrics = .loading
         self.lyricsDisposable.set((self.music.requests.lyrics(trackId: track.id)
         |> deliverOnMainQueue).startStrict(next: { [weak self] lyrics in
             self?.lyrics = .ready(lyrics)
@@ -309,10 +364,21 @@ final class PlumaMusicPlayerModel: ObservableObject {
         }))
     }
 
+    /// Goes to a line of the words, which is the one that is sung at once.
+    func sing(from line: Int, at time: Double) {
+        PlumaMusicHaptic.tick()
+        self.lyricsLine = line
+        self.seek(to: time)
+    }
+
     private func updateLyricsLine() {
         self.lyricsTimer?.invalidate()
         self.lyricsTimer = nil
-        guard self.pane == .lyrics, case let .ready(lyrics) = self.lyrics, lyrics.isSynced, let status = self.status else {
+        guard self.pane == .lyrics, case let .ready(lyrics) = self.lyrics, lyrics.isSynced, !self.isClipOn, let status = self.status else {
+            // A clip has times of its own.
+            if self.isClipOn && self.lyricsLine != nil {
+                self.lyricsLine = nil
+            }
             return
         }
         let position = status.position()
@@ -332,29 +398,86 @@ final class PlumaMusicPlayerModel: ObservableObject {
 
     // MARK: The clip
 
-    /// Gets the video of the track's clip; the server needs some ten seconds for one nobody has watched lately. A second
-    /// tap gives it up.
-    func openClip(_ open: @escaping (TelegramMediaFile) -> Void) {
-        if self.isPreparingClip {
-            self.isPreparingClip = false
-            self.clipDisposable.set(nil)
+    /// Asks for the clip of the track in the place of its cover, or for the song again. The server needs some ten seconds
+    /// for a clip nobody has watched lately: the song goes on meanwhile.
+    func setWantsClip(_ value: Bool) {
+        guard self.wantsClip != value, let track = self.item?.track else {
             return
         }
-        guard let track = self.item?.track else {
+        self.wantsClip = value
+        if !value {
+            self.isPreparingClip = false
+            self.clipDisposable.set(nil)
+            PlumaMusicClipPlayback.shared.stop()
             return
         }
         self.isPreparingClip = true
         self.clipDisposable.set((self.music.requests.preparedTrackClip(id: track.id)
         |> deliverOnMainQueue).startStrict(next: { [weak self] file in
+            guard let self, self.item?.track?.id == track.id else {
+                return
+            }
+            PlumaMusicClipPlayback.shared.watch(track, file: file, accountId: self.context.account.id)
+            self.watchForPicture()
+        }, error: { [weak self] error in
             guard let self else {
                 return
             }
+            self.wantsClip = false
             self.isPreparingClip = false
-            self.control(.playback(.pause))
-            open(file)
-        }, error: { [weak self] _ in
-            self?.isPreparingClip = false
-            self?.clipFailed?()
+            self.clipFailed?(error == .notFound)
         }))
+    }
+
+    /// A clip whose picture does not come gives its place back to the song.
+    private func watchForPicture() {
+        self.clipDisposable.set((Signal<Void, NoError>.single(Void())
+        |> delay(20.0, queue: .mainQueue())).startStrict(next: { [weak self] _ in
+            guard let self, self.isClipOn, !self.isClipShown else {
+                return
+            }
+            self.wantsClip = false
+            self.isPreparingClip = false
+            PlumaMusicClipPlayback.shared.stop()
+            self.clipFailed?(false)
+        }))
+    }
+
+    private func updateClip(_ item: SharedMediaPlaylistItem) {
+        let isOn = plumaMusicIsClip(item)
+        if self.isClipOn != isOn {
+            self.isClipOn = isOn
+        }
+        if isOn {
+            self.wantsClip = true
+            if case let .telegramFile(file, _, _)? = item.playbackData?.source, let dimensions = file.media.dimensions {
+                self.clipAspect = CGFloat(PlumaMusicPosition.aspect(width: Double(dimensions.width), height: Double(dimensions.height)))
+            }
+        }
+    }
+
+    private func updatePicture(_ picture: PlumaMusicClipPicture?) {
+        self.clipPicture = picture
+        self.isClipShown = false
+        guard let picture else {
+            self.pictureReadyDisposable.set(nil)
+            return
+        }
+        self.pictureReadyDisposable.set((picture.isReady
+        |> deliverOnMainQueue).startStrict(next: { [weak self] isReady in
+            guard let self, isReady else {
+                return
+            }
+            self.isPreparingClip = false
+            self.clipDisposable.set(nil)
+            self.isClipShown = true
+        }))
+    }
+
+    /// The layer of the picture is empty after the app was away: a seek to where the clip is draws it again.
+    private func cameBack() {
+        if self.isClipShown, let status = self.status {
+            self.seek(to: status.position())
+        }
     }
 }

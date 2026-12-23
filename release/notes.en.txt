@@ -1,1 +1,1 @@
-The camera of the attachment menu opens again: the app no longer closes when you open it.
+The Music section: listen, build playlists and share tracks right in your chats. Sound is now up to 256 kbps, a song can be found by a line from its lyrics, and a swipe on the mini player changes the track. Slide a finger along the bar on the right to move between screens.

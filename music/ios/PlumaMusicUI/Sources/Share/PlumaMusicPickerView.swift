@@ -403,7 +403,7 @@ private struct PlumaMusicPickerRow: View {
     @ViewBuilder private var picture: some View {
         switch self.item {
         case let .track(track):
-            PlumaMusicCover(image: track.cover, kind: .track, side: 40.0, radius: 20.0)
+            PlumaMusicCover(track: track, side: 40.0, radius: 20.0)
         case let .album(album):
             PlumaMusicCover(image: album.cover, kind: .album, side: 40.0, radius: 8.0)
         case let .playlist(playlist):

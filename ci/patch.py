@@ -14209,6 +14209,11 @@ MUSIC_CHAT_CORE_EDITS = (
      "    private let plumaMusicOfflineValue = Atomic<PlumaMusicOfflineStore?>(value: nil)\n"
      "    var plumaMusicOffline: PlumaMusicOfflineStore {\n"
      "        return self.plumaMusicOfflineValue.modify { $0 ?? PlumaMusicOfflineStore(account: self) }!\n"
+     "    }\n"
+     "    // pluma: where the account stopped listening (task 158).\n"
+     "    private let plumaMusicPlaceValue = Atomic<PlumaMusicPlaceStore?>(value: nil)\n"
+     "    var plumaMusicPlace: PlumaMusicPlaceStore {\n"
+     "        return self.plumaMusicPlaceValue.modify { $0 ?? PlumaMusicPlaceStore(account: self) }!\n"
      "    }\n"),
 )
 MUSIC_CORE_EDITS += MUSIC_CHAT_CORE_EDITS
@@ -14356,6 +14361,31 @@ MUSIC_APP_EDITS = (
      "                    self.scheduledPlaybackAction = action\n"
      "                    self.plumaUpdateWaitingState()\n"
      "                }\n", 1),
+    # The clip of a track plays in its place, with the picture for the section's
+    # player, and takes over at the same second (PlumaMusicClipPlayback).
+    (MEDIA_PLAYER, "import UniversalMediaPlayer\n", "import UniversalMediaPlayer\nimport PlumaMusicPlayback // pluma\n", 1),
+    (MEDIA_PLAYER,
+     "                if state.item?.playbackData != strongSelf.stateValue?.item?.playbackData {\n",
+     "                if state.item?.playbackData != strongSelf.stateValue?.item?.playbackData {\n"
+     "                    // pluma: the clip of a track takes over from its sound, and back, where the other one is.\n"
+     "                    if strongSelf.scheduledPlaybackAction == nil, case let .item(playbackState)? = strongSelf._playbackStateValue, let takeOver = plumaMusicTakeOver(from: strongSelf.stateValue?.item, to: state.item, status: playbackState.status) {\n"
+     "                        strongSelf.scheduledPlaybackAction = takeOver.isPlaying ? .play : .pause\n"
+     "                        strongSelf.scheduledStartTime = takeOver.position\n"
+     "                    }\n", 1),
+    (MEDIA_PLAYER,
+     "streamable: playbackData.type == .music ? .conservative : .none, video: false,",
+     "streamable: playbackData.type == .music ? .conservative : .none, video: plumaMusicIsClip(item) /* pluma */,", 1),
+    (MEDIA_PLAYER,
+     "                            case .audio:\n"
+     "                                break\n"
+     "                            case let .instantVideo(node):\n"
+     "                                strongSelf.overlayMediaManager.controller?.addNode(node, customTransition: false)\n",
+     "                            case let .audio(player):\n"
+     "                                if strongSelf.type == .music, let item = state.item { // pluma\n"
+     "                                    PlumaMusicClipPlayback.shared.started(item, player: player)\n"
+     "                                }\n"
+     "                            case let .instantVideo(node):\n"
+     "                                strongSelf.overlayMediaManager.controller?.addNode(node, customTransition: false)\n", 1),
     (MEDIA_PLAYER,
      "    func stop() {\n"
      "        if let playbackItem = self.playbackItem {\n",
