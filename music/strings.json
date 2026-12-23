@@ -3390,16 +3390,16 @@
         "webk": "Pluma.Music.TransferText"
       },
       "text": {
-        "en": "Paste a link to a playlist or album from Spotify, Apple Music or YouTube Music.",
-        "ar": "الصق رابط قائمة تشغيل أو ألبوم من Spotify أو Apple Music أو YouTube Music.",
-        "de": "Füge einen Link zu einer Playlist oder einem Album von Spotify, Apple Music oder YouTube Music ein.",
-        "es": "Pega un enlace a una lista o un álbum de Spotify, Apple Music o YouTube Music.",
-        "it": "Incolla il link a una playlist o a un album di Spotify, Apple Music o YouTube Music.",
-        "ko": "Spotify, Apple Music 또는 YouTube Music의 플레이리스트나 앨범 링크를 붙여넣으세요.",
-        "nl": "Plak een link naar een afspeellijst of album van Spotify, Apple Music of YouTube Music.",
-        "pt-br": "Cole um link para uma playlist ou álbum do Spotify, Apple Music ou YouTube Music.",
-        "ru": "Вставьте ссылку на плейлист или альбом из Spotify, Apple Music или YouTube Music.",
-        "uk": "Вставте посилання на плейлист або альбом зі Spotify, Apple Music чи YouTube Music."
+        "en": "Paste a link to a playlist or album that isn’t in your library.",
+        "ar": "الصق رابط قائمة تشغيل أو ألبوم غير موجود في مكتبتك.",
+        "de": "Füge einen Link zu einer Playlist oder einem Album ein, das nicht in deiner Mediathek ist.",
+        "es": "Pega un enlace a una lista o un álbum que no esté en tu biblioteca.",
+        "it": "Incolla il link a una playlist o a un album che non è nella tua libreria.",
+        "ko": "보관함에 없는 플레이리스트나 앨범의 링크를 붙여넣으세요.",
+        "nl": "Plak een link naar een afspeellijst of album dat niet in je bibliotheek staat.",
+        "pt-br": "Cole um link de uma playlist ou álbum que não esteja na sua biblioteca.",
+        "ru": "Вставьте ссылку на плейлист или альбом, которого нет в вашей медиатеке.",
+        "uk": "Вставте посилання на плейлист або альбом, якого немає у вашій медіатеці."
       }
     },
     {
@@ -3442,6 +3442,195 @@
         "pt-br": "Transferir",
         "ru": "Перенести",
         "uk": "Перенести"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferYouTubeMusic",
+        "ios": "Pluma.Music.TransferYouTubeMusic",
+        "macos": "Pluma.Music.TransferYouTubeMusic",
+        "tdesktop": "lng_pluma_music_transfer_youtube_music",
+        "webk": "Pluma.Music.TransferYouTubeMusic"
+      },
+      "text": {
+        "en": "Take all of YouTube Music",
+        "ar": "نقل كل مكتبة YouTube Music",
+        "de": "Alles aus YouTube Music übernehmen",
+        "es": "Traer todo de YouTube Music",
+        "it": "Prendi tutto da YouTube Music",
+        "ko": "YouTube Music 전체 가져오기",
+        "nl": "Alles uit YouTube Music overnemen",
+        "pt-br": "Trazer tudo do YouTube Music",
+        "ru": "Взять всё из YouTube Music",
+        "uk": "Взяти все з YouTube Music"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferSpotify",
+        "ios": "Pluma.Music.TransferSpotify",
+        "macos": "Pluma.Music.TransferSpotify",
+        "tdesktop": "lng_pluma_music_transfer_spotify",
+        "webk": "Pluma.Music.TransferSpotify"
+      },
+      "text": {
+        "en": "Take all of Spotify",
+        "ar": "نقل كل مكتبة Spotify",
+        "de": "Alles aus Spotify übernehmen",
+        "es": "Traer todo de Spotify",
+        "it": "Prendi tutto da Spotify",
+        "ko": "Spotify 전체 가져오기",
+        "nl": "Alles uit Spotify overnemen",
+        "pt-br": "Trazer tudo do Spotify",
+        "ru": "Взять всё из Spotify",
+        "uk": "Взяти все зі Spotify"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferSignInText",
+        "ios": "Pluma.Music.TransferSignInText",
+        "macos": "Pluma.Music.TransferSignInText",
+        "tdesktop": "lng_pluma_music_transfer_sign_in_text",
+        "webk": "Pluma.Music.TransferSignInText"
+      },
+      "text": {
+        "en": "You sign in on the service’s own page. Liked tracks go to Liked, your playlists stay playlists.",
+        "ar": "تسجّل الدخول في صفحة الخدمة نفسها. تنتقل المقاطع المفضلة إلى المفضلة، وتبقى قوائم التشغيل كما هي.",
+        "de": "Du meldest dich auf der Seite des Dienstes an. Gelikte Titel kommen zu den gelikten, deine Playlists bleiben Playlists.",
+        "es": "Inicias sesión en la página del propio servicio. Las canciones que te gustan pasan a las que te gustan y tus listas siguen siendo listas.",
+        "it": "Accedi sulla pagina del servizio stesso. I brani preferiti passano tra i preferiti, le tue playlist restano playlist.",
+        "ko": "해당 서비스의 페이지에서 로그인합니다. 좋아요 표시한 곡은 좋아요로, 플레이리스트는 플레이리스트로 옮겨집니다.",
+        "nl": "Je logt in op de pagina van de dienst zelf. Favoriete nummers gaan naar je favorieten, je afspeellijsten blijven afspeellijsten.",
+        "pt-br": "Você entra na página do próprio serviço. As músicas curtidas vão para as curtidas e suas playlists continuam playlists.",
+        "ru": "Вход — на странице самого сервиса. Понравившиеся треки попадут в понравившиеся, плейлисты останутся плейлистами.",
+        "uk": "Вхід — на сторінці самого сервісу. Вподобані треки потраплять до вподобаних, плейлисти залишаться плейлистами."
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferSignInReading",
+        "ios": "Pluma.Music.TransferSignInReading",
+        "macos": "Pluma.Music.TransferSignInReading",
+        "tdesktop": "lng_pluma_music_transfer_sign_in_reading",
+        "webk": "Pluma.Music.TransferSignInReading"
+      },
+      "text": {
+        "en": "Reading your library…",
+        "ar": "جارٍ قراءة مكتبتك…",
+        "de": "Deine Mediathek wird gelesen …",
+        "es": "Leyendo tu biblioteca…",
+        "it": "Lettura della tua libreria…",
+        "ko": "보관함을 읽는 중…",
+        "nl": "Je bibliotheek wordt gelezen…",
+        "pt-br": "Lendo sua biblioteca…",
+        "ru": "Читаем медиатеку…",
+        "uk": "Читаємо медіатеку…"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferSignInEmpty",
+        "ios": "Pluma.Music.TransferSignInEmpty",
+        "macos": "Pluma.Music.TransferSignInEmpty",
+        "tdesktop": "lng_pluma_music_transfer_sign_in_empty",
+        "webk": "Pluma.Music.TransferSignInEmpty"
+      },
+      "text": {
+        "en": "There are no liked tracks or playlists of yours in this account.",
+        "ar": "لا توجد في هذا الحساب مقاطع مفضلة أو قوائم تشغيل خاصة بك.",
+        "de": "In diesem Konto gibt es keine gelikten Titel und keine eigenen Playlists.",
+        "es": "En esta cuenta no hay canciones que te gusten ni listas tuyas.",
+        "it": "In questo account non ci sono brani preferiti né playlist tue.",
+        "ko": "이 계정에는 좋아요 표시한 곡이나 내 플레이리스트가 없습니다.",
+        "nl": "In dit account staan geen favoriete nummers of eigen afspeellijsten.",
+        "pt-br": "Não há músicas curtidas nem playlists suas nesta conta.",
+        "ru": "В этом аккаунте нет понравившихся треков и своих плейлистов.",
+        "uk": "У цьому акаунті немає вподобаних треків і власних плейлистів."
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferSignInRefused",
+        "ios": "Pluma.Music.TransferSignInRefused",
+        "macos": "Pluma.Music.TransferSignInRefused",
+        "tdesktop": "lng_pluma_music_transfer_sign_in_refused",
+        "webk": "Pluma.Music.TransferSignInRefused"
+      },
+      "text": {
+        "en": "The service didn’t give access to the library. Allow it when you sign in, or ask Pluma’s administrator to add your account.",
+        "ar": "لم تمنح الخدمة حق الوصول إلى المكتبة. اسمح به عند تسجيل الدخول، أو اطلب من مسؤول Pluma إضافة حسابك.",
+        "de": "Der Dienst hat keinen Zugriff auf die Mediathek gegeben. Erlaube ihn bei der Anmeldung oder bitte den Administrator von Pluma, dein Konto hinzuzufügen.",
+        "es": "El servicio no dio acceso a la biblioteca. Permítelo al iniciar sesión o pide al administrador de Pluma que añada tu cuenta.",
+        "it": "Il servizio non ha dato accesso alla libreria. Consentilo quando accedi oppure chiedi all’amministratore di Pluma di aggiungere il tuo account.",
+        "ko": "서비스가 보관함 접근을 허용하지 않았습니다. 로그인할 때 접근을 허용하거나 Pluma 관리자에게 계정 추가를 요청하세요.",
+        "nl": "De dienst gaf geen toegang tot de bibliotheek. Sta dit toe bij het inloggen of vraag de beheerder van Pluma je account toe te voegen.",
+        "pt-br": "O serviço não deu acesso à biblioteca. Permita ao entrar ou peça ao administrador do Pluma para adicionar sua conta.",
+        "ru": "Сервис не дал доступ к медиатеке. Разрешите его при входе или попросите администратора Pluma добавить ваш аккаунт.",
+        "uk": "Сервіс не надав доступ до медіатеки. Дозвольте його під час входу або попросіть адміністратора Pluma додати ваш акаунт."
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferSignInLimited",
+        "ios": "Pluma.Music.TransferSignInLimited",
+        "macos": "Pluma.Music.TransferSignInLimited",
+        "tdesktop": "lng_pluma_music_transfer_sign_in_limited",
+        "webk": "Pluma.Music.TransferSignInLimited"
+      },
+      "text": {
+        "en": "The service gives no more for now. Sign in again tomorrow: what is here already won’t be repeated.",
+        "ar": "لا تعطي الخدمة المزيد حاليًا. سجّل الدخول مجددًا غدًا: لن يتكرر ما نُقل بالفعل.",
+        "de": "Der Dienst gibt vorerst nichts mehr heraus. Melde dich morgen noch einmal an: Was schon hier ist, kommt nicht doppelt.",
+        "es": "El servicio no da más por ahora. Vuelve a iniciar sesión mañana: lo que ya está aquí no se repetirá.",
+        "it": "Per ora il servizio non dà altro. Accedi di nuovo domani: ciò che è già qui non si ripeterà.",
+        "ko": "지금은 서비스에서 더 가져올 수 없습니다. 내일 다시 로그인하세요. 이미 옮긴 곡은 중복되지 않습니다.",
+        "nl": "De dienst geeft voorlopig niets meer. Log morgen opnieuw in: wat hier al is, komt niet dubbel.",
+        "pt-br": "O serviço não libera mais nada por enquanto. Entre de novo amanhã: o que já está aqui não se repetirá.",
+        "ru": "Сервис пока больше не отдаёт. Войдите ещё раз завтра: уже перенесённое не повторится.",
+        "uk": "Сервіс поки що більше не віддає. Увійдіть ще раз завтра: уже перенесене не повториться."
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferSignInPartial",
+        "ios": "Pluma.Music.TransferSignInPartial",
+        "macos": "Pluma.Music.TransferSignInPartial",
+        "tdesktop": "lng_pluma_music_transfer_sign_in_partial",
+        "webk": "Pluma.Music.TransferSignInPartial"
+      },
+      "text": {
+        "en": "The service didn’t give all of the library. Sign in again to add the rest, or transfer those playlists by link.",
+        "ar": "لم تعطِ الخدمة المكتبة كاملة. سجّل الدخول مجددًا لإضافة الباقي، أو انقل تلك القوائم عبر رابط.",
+        "de": "Der Dienst hat nicht die ganze Mediathek herausgegeben. Melde dich noch einmal an, um den Rest hinzuzufügen, oder übertrage diese Playlists per Link.",
+        "es": "El servicio no dio toda la biblioteca. Vuelve a iniciar sesión para añadir el resto o transfiere esas listas con un enlace.",
+        "it": "Il servizio non ha dato tutta la libreria. Accedi di nuovo per aggiungere il resto oppure trasferisci quelle playlist con un link.",
+        "ko": "서비스가 보관함 전체를 제공하지 않았습니다. 다시 로그인해 나머지를 추가하거나 해당 플레이리스트를 링크로 옮기세요.",
+        "nl": "De dienst gaf niet de hele bibliotheek. Log opnieuw in om de rest toe te voegen of zet die afspeellijsten over met een link.",
+        "pt-br": "O serviço não liberou toda a biblioteca. Entre de novo para adicionar o restante ou transfira essas playlists por link.",
+        "ru": "Сервис отдал не всю медиатеку. Войдите ещё раз, чтобы добавить остальное, или перенесите эти плейлисты по ссылке.",
+        "uk": "Сервіс віддав не всю медіатеку. Увійдіть ще раз, щоб додати решту, або перенесіть ці плейлисти за посиланням."
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferSignInFailed",
+        "ios": "Pluma.Music.TransferSignInFailed",
+        "macos": "Pluma.Music.TransferSignInFailed",
+        "tdesktop": "lng_pluma_music_transfer_sign_in_failed",
+        "webk": "Pluma.Music.TransferSignInFailed"
+      },
+      "text": {
+        "en": "Couldn’t read the library. Try signing in again.",
+        "ar": "تعذّرت قراءة المكتبة. حاول تسجيل الدخول مجددًا.",
+        "de": "Die Mediathek konnte nicht gelesen werden. Melde dich noch einmal an.",
+        "es": "No se pudo leer la biblioteca. Vuelve a iniciar sesión.",
+        "it": "Impossibile leggere la libreria. Prova ad accedere di nuovo.",
+        "ko": "보관함을 읽을 수 없습니다. 다시 로그인해 보세요.",
+        "nl": "De bibliotheek kon niet worden gelezen. Log opnieuw in.",
+        "pt-br": "Não foi possível ler a biblioteca. Tente entrar de novo.",
+        "ru": "Не удалось прочитать медиатеку. Попробуйте войти ещё раз.",
+        "uk": "Не вдалося прочитати медіатеку. Спробуйте увійти ще раз."
       }
     },
     {
@@ -3558,16 +3747,16 @@
         "webk": "Pluma.Music.TransferFileText"
       },
       "text": {
-        "en": "Liked tracks, private playlists and long lists are transferred with a file. Save the list as CSV with a service like TuneMyMusic or Soundiiz and choose it here.",
-        "ar": "تُنقل المقاطع المفضلة وقوائم التشغيل الخاصة والقوائم الطويلة عبر ملف. احفظ القائمة بصيغة CSV باستخدام خدمة مثل TuneMyMusic أو Soundiiz ثم اختر الملف هنا.",
-        "de": "Gelikte Titel, private Playlists und lange Listen werden per Datei übertragen. Speichere die Liste mit einem Dienst wie TuneMyMusic oder Soundiiz als CSV und wähle sie hier aus.",
-        "es": "Las canciones que te gustan, las listas privadas y las listas largas se transfieren con un archivo. Guarda la lista en CSV con un servicio como TuneMyMusic o Soundiiz y elígela aquí.",
-        "it": "I brani preferiti, le playlist private e gli elenchi lunghi si trasferiscono con un file. Salva l’elenco in CSV con un servizio come TuneMyMusic o Soundiiz e sceglilo qui.",
-        "ko": "좋아요 표시한 곡, 비공개 플레이리스트, 긴 목록은 파일로 옮깁니다. TuneMyMusic이나 Soundiiz 같은 서비스에서 목록을 CSV로 저장한 뒤 여기에서 선택하세요.",
-        "nl": "Favoriete nummers, privélijsten en lange lijsten zet je over met een bestand. Sla de lijst op als CSV met een dienst als TuneMyMusic of Soundiiz en kies het bestand hier.",
-        "pt-br": "Músicas curtidas, playlists privadas e listas longas são transferidas com um arquivo. Salve a lista em CSV com um serviço como TuneMyMusic ou Soundiiz e escolha o arquivo aqui.",
-        "ru": "Понравившиеся треки, закрытые плейлисты и длинные списки переносятся файлом. Сохраните список в CSV через сервис вроде TuneMyMusic или Soundiiz и выберите его здесь.",
-        "uk": "Уподобані треки, закриті плейлисти й довгі списки переносяться файлом. Збережіть список у CSV через сервіс на кшталт TuneMyMusic або Soundiiz і виберіть його тут."
+        "en": "Save the list as CSV with a service like TuneMyMusic or Soundiiz and choose it here.",
+        "ar": "احفظ القائمة بصيغة CSV باستخدام خدمة مثل TuneMyMusic أو Soundiiz ثم اختر الملف هنا.",
+        "de": "Speichere die Liste mit einem Dienst wie TuneMyMusic oder Soundiiz als CSV und wähle sie hier aus.",
+        "es": "Guarda la lista en CSV con un servicio como TuneMyMusic o Soundiiz y elígela aquí.",
+        "it": "Salva l’elenco in CSV con un servizio come TuneMyMusic o Soundiiz e sceglilo qui.",
+        "ko": "TuneMyMusic이나 Soundiiz 같은 서비스에서 목록을 CSV로 저장한 뒤 여기에서 선택하세요.",
+        "nl": "Sla de lijst op als CSV met een dienst als TuneMyMusic of Soundiiz en kies het bestand hier.",
+        "pt-br": "Salve a lista em CSV com um serviço como TuneMyMusic ou Soundiiz e escolha o arquivo aqui.",
+        "ru": "Сохраните список в CSV через сервис вроде TuneMyMusic или Soundiiz и выберите его здесь.",
+        "uk": "Збережіть список у CSV через сервіс на кшталт TuneMyMusic або Soundiiz і виберіть його тут."
       }
     },
     {

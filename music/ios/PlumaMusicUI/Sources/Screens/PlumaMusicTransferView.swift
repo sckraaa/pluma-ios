@@ -17,11 +17,18 @@ private final class PlumaMusicTransfers: ObservableObject {
 
     @Published private(set) var list: [PlumaMusicTransfer] = []
     @Published private(set) var isSending = false
+    /// The services the server has a sign-in to, and the one whose library is being read.
+    @Published private(set) var services: [String] = []
+    @Published private(set) var reading: String?
 
     private let requests: PlumaMusicRequests
     private let library: PlumaMusicLibrary
     private let listDisposable = MetaDisposable()
     private let actionDisposable = MetaDisposable()
+    private let servicesDisposable = MetaDisposable()
+    private let signInDisposable = MetaDisposable()
+    private let page = PlumaMusicSignInPage()
+    private var signInTimer: SwiftSignalKit.Timer?
     private var timer: SwiftSignalKit.Timer?
     private var isVisible = false
     private var moved: Int32?
@@ -30,12 +37,19 @@ private final class PlumaMusicTransfers: ObservableObject {
     init(music: PlumaMusicContext) {
         self.requests = music.requests
         self.library = music.library
+        self.servicesDisposable.set((self.requests.signInServices()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] services in
+            self?.services = services
+        }))
     }
 
     deinit {
         self.listDisposable.dispose()
         self.actionDisposable.dispose()
+        self.servicesDisposable.dispose()
+        self.signInDisposable.dispose()
         self.timer?.invalidate()
+        self.signInTimer?.invalidate()
     }
 
     func setIsVisible(_ value: Bool) {
@@ -111,6 +125,71 @@ private final class PlumaMusicTransfers: ObservableObject {
         self.start(self.requests.startTransfer(file: file, name: name), done: done, failed: failed)
     }
 
+    /// Takes the whole library of a service the person signs in to; done gets what the server did not give, or nil.
+    func signIn(service: String, done: @escaping (PlumaMusicSignIn.Failure?) -> Void, failed: @escaping (PlumaMusicError) -> Void) {
+        self.reading = service
+        let failed: (PlumaMusicError) -> Void = { [weak self] error in
+            self?.reading = nil
+            failed(error)
+        }
+        self.signInDisposable.set((self.requests.startSignIn(service: service)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] signIn in
+            self?.page.open(id: signIn.id, completion: { result in
+                guard let self else {
+                    return
+                }
+                switch result {
+                case let .allowed(ticket):
+                    self.follow(self.requests.finishSignIn(id: ticket.id, ticket: ticket.value), done: done, failed: { _ in
+                        self.reading = nil
+                        done(.failed)
+                    })
+                case .closed:
+                    self.reading = nil
+                case .failed:
+                    failed(.unavailable)
+                }
+            })
+        }, error: failed))
+    }
+
+    /// Asks the server until it has read the library.
+    private func follow(_ signal: Signal<PlumaMusicSignIn, PlumaMusicError>, done: @escaping (PlumaMusicSignIn.Failure?) -> Void, failed: @escaping (PlumaMusicError) -> Void) {
+        self.signInDisposable.set((signal
+        |> deliverOnMainQueue).startStrict(next: { [weak self] signIn in
+            guard let self else {
+                return
+            }
+            guard signIn.isDone else {
+                self.followLater(id: signIn.id, done: done)
+                return
+            }
+            self.reading = nil
+            self.library.playlistsChanged()
+            self.load()
+            done(signIn.failure)
+        }, error: failed))
+    }
+
+    private func followLater(id: String, done: @escaping (PlumaMusicSignIn.Failure?) -> Void) {
+        self.signInTimer?.invalidate()
+        let timer = SwiftSignalKit.Timer(timeout: PlumaMusicTransfers.interval, repeat: false, completion: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.follow(self.requests.signIn(id: id), done: done, failed: { [weak self] error in
+                if case .notFound = error {
+                    self?.reading = nil
+                    done(.failed)
+                } else {
+                    self?.followLater(id: id, done: done)
+                }
+            })
+        }, queue: .mainQueue())
+        self.signInTimer = timer
+        timer.start()
+    }
+
     func delete(_ transfer: PlumaMusicTransfer, failed: @escaping (PlumaMusicError) -> Void) {
         self.actionDisposable.set((self.requests.deleteTransfer(id: transfer.id)
         |> deliverOnMainQueue).startStrict(error: { [weak self] error in
@@ -127,8 +206,9 @@ private final class PlumaMusicTransfers: ObservableObject {
     }
 }
 
-/// Moving playlists and liked tracks here: by a link, from the library of
-/// Apple Music on the iPhone, or by a file.
+/// Moving playlists and liked tracks here: the whole library, from a service
+/// the person signs in to or from Apple Music on the iPhone, a playlist by its
+/// link, or lists by a file.
 struct PlumaMusicTransferView: View {
     /// The most the server reads of a file.
     private static let maxFile = 32 * 1024 * 1024
@@ -152,8 +232,9 @@ struct PlumaMusicTransferView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0.0) {
-            self.byLink
             self.fromAppleMusic
+            self.fromServices
+            self.byLink.padding(.top, 22.0)
             self.byFile
             if !self.transfers.list.isEmpty {
                 self.lists
@@ -219,7 +300,7 @@ struct PlumaMusicTransferView: View {
         .padding(.horizontal, PlumaMusicTheme.margin)
     }
 
-    private func way(_ title: String, icon: String, text: String, isBusy: Bool = false, action: @escaping () -> Void) -> some View {
+    private func way(_ title: String, icon: String, text: String?, isBusy: Bool = false, action: @escaping () -> Void) -> some View {
         let theme = self.model.theme
         return VStack(alignment: .leading, spacing: 4.0) {
             Button {
@@ -241,8 +322,10 @@ struct PlumaMusicTransferView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(self.transfers.isSending || self.isReadingLibrary)
-            self.note(text)
+            .disabled(self.transfers.isSending || self.isReadingLibrary || self.transfers.reading != nil)
+            if let text {
+                self.note(text)
+            }
         }
         .padding(.top, 14.0)
     }
@@ -251,6 +334,17 @@ struct PlumaMusicTransferView: View {
         let strings = self.model.strings
         return self.way(strings.Pluma_Music_TransferAppleMusic, icon: "plus.circle", text: strings.Pluma_Music_TransferAppleMusicText, isBusy: self.isReadingLibrary) {
             self.sendLibrary()
+        }
+    }
+
+    @ViewBuilder
+    private var fromServices: some View {
+        let strings = self.model.strings
+        let ways = [("youtube", strings.Pluma_Music_TransferYouTubeMusic), ("spotify", strings.Pluma_Music_TransferSpotify)].filter { self.transfers.services.contains($0.0) }
+        ForEach(ways, id: \.0) { service, title in
+            self.way(title, icon: "plus.circle", text: service == ways.last?.0 ? (self.transfers.reading == nil ? strings.Pluma_Music_TransferSignInText : strings.Pluma_Music_TransferSignInReading) : nil, isBusy: self.transfers.reading == service) {
+                self.signIn(service: service)
+            }
         }
     }
 
@@ -394,6 +488,32 @@ struct PlumaMusicTransferView: View {
                 }, failed: self.failed)
             }
         }
+    }
+
+    private func signIn(service: String) {
+        self.transfers.signIn(service: service, done: { failure in
+            guard let failure else {
+                PlumaMusicHaptic.success()
+                return
+            }
+            let strings = self.model.strings
+            let text: String
+            switch failure {
+            case .empty:
+                text = strings.Pluma_Music_TransferSignInEmpty
+            case .refused:
+                text = strings.Pluma_Music_TransferSignInRefused
+            case .limited:
+                text = strings.Pluma_Music_TransferSignInLimited
+            case .partial:
+                text = strings.Pluma_Music_TransferSignInPartial
+            case .tooMuch:
+                text = strings.Pluma_Music_TransferTooMany
+            case .failed:
+                text = strings.Pluma_Music_TransferSignInFailed
+            }
+            self.model.toast(text, isDone: false)
+        }, failed: self.failed)
     }
 
     private func send(file url: URL) {

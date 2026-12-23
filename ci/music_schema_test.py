@@ -20,7 +20,7 @@ import music_schema  # noqa: E402
 
 # The server's tools/tllayergen/schema/pluma_own.tl. A new version of the file
 # comes with its new hash.
-OWN_SHA256 = "a09c33201cd3cfcb5e014ea99a9eb33970492adecbdf4ae402869b133f9ddd82"
+OWN_SHA256 = "a38b8b5caa8518c1161f3e6af544e879414d80fac38ab00ee5cf685dd6a765db"
 
 SCHEME = """boolFalse#bc799737 = Bool;
 boolTrue#997275b5 = Bool;
@@ -63,7 +63,7 @@ class OwnTest(unittest.TestCase):
 
     def test_every_id_is_the_crc32_of_its_line(self):
         version, constructors, functions = music_schema.own()
-        self.assertEqual((version, len(constructors), len(functions)), (3, 51, 30))
+        self.assertEqual((version, len(constructors), len(functions)), (4, 52, 34))
         for line in constructors + functions:
             with self.subTest(line=line):
                 self.assertEqual(int(re.match(r"[\w.]+#([0-9a-f]{8}) ", line).group(1), 16), music_schema.line_id(line))
