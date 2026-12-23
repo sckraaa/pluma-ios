@@ -28,6 +28,8 @@ enum PlumaMusicPage {
     case libraryAlbums
     case libraryArtists
     case libraryPlaylists
+    /// Lists moved from other services.
+    case transfer
     case downloads
     case history
     /// The tracks with a heart, as a playlist.
@@ -206,7 +208,7 @@ final class PlumaMusicScreenModel: ObservableObject {
         switch error {
         case .unavailable:
             return self.strings.Pluma_Music_Unavailable
-        case .preparing, .trackUnavailable, .notFound, .limitExceeded, .titleInvalid, .aboutTooLong:
+        case .preparing, .trackUnavailable, .notFound, .limitExceeded, .titleInvalid, .aboutTooLong, .transferLinkInvalid, .transferFileInvalid, .transfersTooMany:
             return self.strings.Pluma_Music_LoadFailed
         }
     }
@@ -218,6 +220,11 @@ final class PlumaMusicScreenModel: ObservableObject {
         ]), in: .window(.root))
     }
 
+    /// Puts the keyboard away, whatever field has it.
+    func endEditing() {
+        self.controller?.view.endEditing(true)
+    }
+
     // MARK: Sending
 
     func share(_ media: PlumaMusicMedia) {
@@ -226,7 +233,7 @@ final class PlumaMusicScreenModel: ObservableObject {
 
     /// The app's own window "Share", with the moment of a track (PlumaMusicMoment).
     func share(subject: ShareControllerSubject) {
-        self.controller?.view.endEditing(true)
+        self.endEditing()
         self.controller?.present(self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(subject: subject, externalShare: false, completed: { [weak self] peerIds in
             self?.shared(with: peerIds)
         })), in: .window(.root))

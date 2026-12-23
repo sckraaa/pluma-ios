@@ -152,6 +152,7 @@ struct PlumaMusicLibraryView: View {
             self.row(strings.Pluma_Music_Albums, symbol: "square.stack", .libraryAlbums)
             self.row(strings.Pluma_Music_Tracks, symbol: "music.note", isLast: true, .libraryTracks)
             self.own
+            self.row(strings.Pluma_Music_TransferFrom, symbol: "square.and.arrow.down", isLast: true, .transfer).padding(.top, 14.0)
             PlumaMusicLoading(state: self.list.state, skeleton: .grid, retry: { self.list.reload() }) { items in
                 if items.isEmpty {
                     PlumaMusicNotice(symbol: "music.note.house", title: strings.Pluma_Music_Empty, text: strings.Pluma_Music_EmptyLibraryText)

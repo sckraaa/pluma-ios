@@ -2294,6 +2294,11 @@ class UpstreamTest(unittest.TestCase):
                       "    <string>When you choose to share your Live Location with friends in a chat, Pluma needs "
                       "background access to your location to keep them updated for the duration of the live sharing."
                       "</string>\n    <key>NSLocationWhenInUseUsageDescription</key>\n", build)
+        self.assertIn("    <key>NSAppleMusicUsageDescription</key>\n"
+                      "    <string>We need this so that you can move the songs of your Apple Music library", build)
+        self.assertEqual(set(patch.LIBRARY_PURPOSE), set(patch.INFOPLIST_NAMES))
+        for lang, text in patch.LIBRARY_PURPOSE.items():
+            self.assertIn(f'"NSAppleMusicUsageDescription" = "{text}";\n', tree.read(patch.INFOPLIST_STRINGS.format(lang)))
         self.assertNotIn("UIAppFonts", build)
         for rel in patch.CAMERA_FONTS:
             self.assertFalse((self.root / rel).exists(), rel)

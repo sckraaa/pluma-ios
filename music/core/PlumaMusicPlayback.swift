@@ -134,7 +134,7 @@ public struct PlumaMusicWaiting {
                 return .fail(error)
             }
             delay = 2.0 * Double(self.unavailableCount)
-        case .trackUnavailable, .notFound, .titleInvalid, .aboutTooLong:
+        case .trackUnavailable, .notFound, .titleInvalid, .aboutTooLong, .transferLinkInvalid, .transferFileInvalid, .transfersTooMany:
             return .fail(error)
         }
         if now + delay - self.startTime > PlumaMusicWaiting.limit {
