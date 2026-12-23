@@ -54,6 +54,15 @@ final class PlumaMusicQueueTests: XCTestCase {
         XCTAssertEqual(queue.entries.map(\.track.id), [1, 2, 3])
     }
 
+    func testTheWholeOfItAsItPlays() throws {
+        var queue = try self.queue([1, 2, 3], at: 2)
+        XCTAssertEqual(queue.playOrder.entries.map(\.track.id), [1, 2, 3])
+        XCTAssertEqual(queue.playOrder.index, 1)
+        queue.setOrder(.reversed)
+        XCTAssertEqual(queue.playOrder.entries[queue.playOrder.index].track.id, 2)
+        XCTAssertEqual(queue.playOrder.entries.dropFirst(queue.playOrder.index).map(\.track.id), [2, 1])
+    }
+
     func testReversedAndRepeated() throws {
         var queue = try self.queue([1, 2, 3], at: 2)
         queue.setOrder(.reversed)
@@ -294,5 +303,41 @@ final class PlumaMusicTextTests: XCTestCase {
         XCTAssertTrue(plumaMusicIsOn(appConfiguration: configuration))
         configuration.data = .dictionary(["pluma_music": .bool(false)])
         XCTAssertFalse(plumaMusicIsOn(appConfiguration: configuration))
+    }
+}
+
+final class PlumaMusicPositionTests: XCTestCase {
+    func testAClipTakesOverWhereTheSongIs() {
+        XCTAssertEqual(PlumaMusicPosition.takeOver(83.0, duration: 200.0), 83.0)
+        // A clip that is shorter than the song begins anew, and so does a track that was all but over.
+        XCTAssertEqual(PlumaMusicPosition.takeOver(183.0, duration: 180.0), 0.0)
+        XCTAssertEqual(PlumaMusicPosition.takeOver(199.0, duration: 200.0), 0.0)
+        XCTAssertEqual(PlumaMusicPosition.takeOver(40.0, duration: 0.0), 40.0)
+    }
+
+    func testAJumpStaysInTheTrack() {
+        XCTAssertEqual(PlumaMusicPosition.jump(from: 60.0, by: 5.0, duration: 200.0), 65.0)
+        XCTAssertEqual(PlumaMusicPosition.jump(from: 3.0, by: -5.0, duration: 200.0), 0.0)
+        XCTAssertEqual(PlumaMusicPosition.jump(from: 198.0, by: 5.0, duration: 200.0), 199.0)
+    }
+
+    func testAPictureHasAShape() {
+        XCTAssertEqual(PlumaMusicPosition.aspect(width: 1920.0, height: 1080.0), 16.0 / 9.0, accuracy: 0.001)
+        XCTAssertEqual(PlumaMusicPosition.aspect(width: 0.0, height: 0.0), 16.0 / 9.0, accuracy: 0.001)
+        XCTAssertEqual(PlumaMusicPosition.aspect(width: 100.0, height: 1000.0), 0.5)
+    }
+
+    func testASizeHasThreeDigitsAtMost() {
+        let megabyte: Int64 = 1024 * 1024
+        func text(_ bytes: Int64) -> String {
+            let size = PlumaMusicSize.rounded(bytes: bytes)
+            return String(format: "%.\(size.fractionDigits)f", size.value) + (size.unit == .megabytes ? " MB" : " GB")
+        }
+        XCTAssertEqual(text(0), "0 MB")
+        XCTAssertEqual(text(1000), "1 MB")
+        XCTAssertEqual(text(99 * megabyte), "99 MB")
+        XCTAssertEqual(text(100 * megabyte), "0.1 GB")
+        XCTAssertEqual(text(1536 * megabyte), "1.5 GB")
+        XCTAssertEqual(text(20 * 1024 * megabyte), "20 GB")
     }
 }

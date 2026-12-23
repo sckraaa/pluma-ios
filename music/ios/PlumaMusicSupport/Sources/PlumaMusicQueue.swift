@@ -61,6 +61,12 @@ public struct PlumaMusicQueue: Equatable {
         return sequence[(position + 1)...].map { self.entries[$0] }
     }
 
+    /// The whole of it in the order it plays, and the place of the current track there.
+    public var playOrder: (entries: [Entry], index: Int) {
+        let sequence = self.sequence
+        return (sequence.map { self.entries[$0] }, sequence.firstIndex(of: self.currentIndex) ?? 0)
+    }
+
     /// Takes a track out; the current one stays.
     public mutating func remove(trackId: Int64) {
         guard trackId != self.current.track.id else {

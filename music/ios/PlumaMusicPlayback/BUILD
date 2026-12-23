@@ -18,6 +18,7 @@ swift_library(
         "//submodules/TelegramCore",
         "//submodules/AccountContext",
         "//submodules/MediaPlayer:UniversalMediaPlayer",
+        "//submodules/TelegramUI/Components/PlumaMusic/PlumaMusicSupport",
     ],
     visibility = [
         "//visibility:public",
