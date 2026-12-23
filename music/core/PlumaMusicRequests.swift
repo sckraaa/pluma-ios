@@ -221,6 +221,10 @@ public enum PlumaMusicError: Equatable {
     /// The texts of a playlist the server does not take.
     case titleInvalid
     case aboutTooLong
+    /// What a list is moved from another service by: the link, the file, or how many are on their way.
+    case transferLinkInvalid
+    case transferFileInvalid
+    case transfersTooMany
 
     init(_ error: MTRpcError) {
         let text = error.errorDescription ?? ""
@@ -235,12 +239,48 @@ public enum PlumaMusicError: Equatable {
             self = .titleInvalid
         case "ABOUT_TOO_LONG":
             self = .aboutTooLong
+        case "MUSIC_LINK_INVALID":
+            self = .transferLinkInvalid
+        case "MUSIC_FILE_INVALID":
+            self = .transferFileInvalid
+        case "MUSIC_TRANSFERS_TOO_MUCH":
+            self = .transfersTooMany
         default:
             if text.hasPrefix("FLOOD_WAIT_") {
                 self = .limitExceeded(max(1, Int32(text.dropFirst("FLOOD_WAIT_".count)) ?? 1))
             } else {
                 self = .unavailable
             }
+        }
+    }
+}
+
+/// A list on its way from another service (task 157 of the server repository). The server moves it, so it goes on without
+/// the app.
+public struct PlumaMusicTransfer: Equatable {
+    public let id: Int64
+    public let title: String
+    /// The playlist it became; nil for the tracks with a heart.
+    public let playlist: PlumaMusicPlaylist?
+    /// How many tracks the service says the list has, and how many of them it gave.
+    public let listed: Int32
+    public let total: Int32
+    public let moved: Int32
+    /// How many the catalog does not have.
+    public let missing: Int32
+    public let isDone: Bool
+
+    init(apiTransfer: Api.PlumaMusicTransfer) {
+        switch apiTransfer {
+        case let .plumaMusicTransfer(data):
+            self.id = data.id
+            self.title = data.title
+            self.playlist = data.playlist.flatMap(PlumaMusicPlaylist.init(apiPlaylist:))
+            self.listed = data.listed
+            self.total = data.total
+            self.moved = data.moved
+            self.missing = data.missing
+            self.isDone = (data.flags & (1 << 0)) != 0
         }
     }
 }
@@ -567,6 +607,62 @@ public final class PlumaMusicRequests {
                 return .fail(.unavailable)
             }
         }
+    }
+
+    /// Moves a playlist or an album by its link; the answer has every list of the account.
+    public func startTransfer(link: String) -> Signal<[PlumaMusicTransfer], PlumaMusicError> {
+        return self.transfers(Api.functions.plumaMusic.startTransfer(flags: 1 << 0, link: link, file: nil))
+    }
+
+    /// Moves the lists of a file another service or an exporter gave (CSV, JSON or ZIP).
+    public func startTransfer(file: Data, name: String) -> Signal<[PlumaMusicTransfer], PlumaMusicError> {
+        return multipartUpload(network: self.network, postbox: self.postbox, source: .data(file), encrypt: false, tag: TelegramMediaResourceFetchTag(statsCategory: .file, userContentType: .file), hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false)
+        |> mapError { _ -> PlumaMusicError in
+            return .unavailable
+        }
+        |> mapToSignal { result -> Signal<[PlumaMusicTransfer], PlumaMusicError> in
+            switch result {
+            case let .inputFile(file):
+                // The upload names every file "file.jpg"; a list without a title of its own is named by its file.
+                var named = file
+                switch file {
+                case let .inputFile(data):
+                    named = .inputFile(.init(id: data.id, parts: data.parts, name: name, md5Checksum: data.md5Checksum))
+                case let .inputFileBig(data):
+                    named = .inputFileBig(.init(id: data.id, parts: data.parts, name: name))
+                default:
+                    break
+                }
+                return self.transfers(Api.functions.plumaMusic.startTransfer(flags: 1 << 1, link: nil, file: named))
+            case .progress:
+                return .complete()
+            default:
+                return .fail(.unavailable)
+            }
+        }
+    }
+
+    public func transfers() -> Signal<[PlumaMusicTransfer], PlumaMusicError> {
+        return self.transfers(Api.functions.plumaMusic.getTransfers())
+    }
+
+    private func transfers(_ request: (FunctionDescription, Buffer, DeserializeFunctionResponse<[Api.PlumaMusicTransfer]>)) -> Signal<[PlumaMusicTransfer], PlumaMusicError> {
+        return self.network.request(request)
+        |> mapError(PlumaMusicError.init)
+        |> map { list in
+            return list.map(PlumaMusicTransfer.init(apiTransfer:))
+        }
+    }
+
+    /// The tracks of a list the catalog does not have, "Artist — Title".
+    public func transferMissing(id: Int64) -> Signal<[String], PlumaMusicError> {
+        return self.network.request(Api.functions.plumaMusic.getTransferMissing(id: id))
+        |> mapError(PlumaMusicError.init)
+    }
+
+    /// Stops a list on its way, or takes a finished one off the list; what was moved stays.
+    public func deleteTransfer(id: Int64) -> Signal<Never, PlumaMusicError> {
+        return self.confirmation(self.network.request(Api.functions.plumaMusic.deleteTransfer(id: id)))
     }
 
     public func deletePlaylist(_ playlist: PlumaMusicPlaylist) -> Signal<Never, PlumaMusicError> {

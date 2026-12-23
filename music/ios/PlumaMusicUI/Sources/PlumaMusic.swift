@@ -238,7 +238,7 @@ final class PlumaMusicContext {
             text = strings.Pluma_Music_TrackUnavailable
         case .preparing:
             text = strings.Pluma_Music_PreparingLong
-        case .unavailable, .limitExceeded, .titleInvalid, .aboutTooLong:
+        case .unavailable, .limitExceeded, .titleInvalid, .aboutTooLong, .transferLinkInvalid, .transferFileInvalid, .transfersTooMany:
             text = strings.Pluma_Music_PlayFailed
         }
         navigationController.presentOverlay(controller: UndoOverlayController(presentationData: presentationData, content: .info(title: track.title, text: text, timeout: 4.0, customUndoText: nil), elevatedLayout: true, action: { _ in

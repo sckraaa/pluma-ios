@@ -54,6 +54,8 @@ final class PlumaMusicPageScreen: PlumaMusicHostScreen {
             self.title = strings.Pluma_Music_Artists
         case .libraryPlaylists:
             self.title = strings.Pluma_Music_Playlists
+        case .transfer:
+            self.title = strings.Pluma_Music_Transfer
         }
     }
 
@@ -91,6 +93,8 @@ final class PlumaMusicPageScreen: PlumaMusicHostScreen {
             return self.scroll(PlumaMusicLibraryPart(model: model, filter: .artists))
         case .libraryPlaylists:
             return self.scroll(PlumaMusicLibraryPart(model: model, filter: .playlists))
+        case .transfer:
+            return self.scroll(PlumaMusicTransferView(model: model))
         case .history:
             return self.history.flatMap { self.scroll(PlumaMusicOwnTracksView(playlist: .recent, list: $0)) } ?? AnyView(EmptyView())
         case .liked:
