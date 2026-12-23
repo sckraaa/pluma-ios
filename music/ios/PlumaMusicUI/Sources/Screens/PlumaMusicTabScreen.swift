@@ -317,19 +317,25 @@ private struct PlumaMusicRoot: View {
     }
 }
 
-/// The sign of the library: records on a shelf, the last one leans on the others.
-private struct PlumaMusicShelfSign: Shape {
+/// The signs of the two pages, drawn with a line as those of the Android app: a house, and records on a shelf of which the
+/// last one leans on the others.
+private struct PlumaMusicPageSign: Shape {
+    let page: PlumaMusicPager.Page
+
     func path(in rect: CGRect) -> Path {
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            return CGPoint(x: rect.minX + rect.width * x, y: rect.minY + rect.height * y)
+        func points(_ list: [(CGFloat, CGFloat)]) -> [CGPoint] {
+            return list.map { CGPoint(x: rect.minX + rect.width * $0.0, y: rect.minY + rect.height * $0.1) }
         }
         var path = Path()
-        path.move(to: point(0.2, 0.17))
-        path.addLine(to: point(0.2, 0.83))
-        path.move(to: point(0.41, 0.17))
-        path.addLine(to: point(0.41, 0.83))
-        path.move(to: point(0.61, 0.2))
-        path.addLine(to: point(0.84, 0.81))
+        switch self.page {
+        case .home:
+            path.addLines(points([(0.17, 0.44), (0.5, 0.15), (0.83, 0.44), (0.83, 0.83), (0.61, 0.83), (0.61, 0.58), (0.39, 0.58), (0.39, 0.83), (0.17, 0.83)]))
+            path.closeSubpath()
+        case .library:
+            path.addLines(points([(0.2, 0.17), (0.2, 0.83)]))
+            path.addLines(points([(0.41, 0.17), (0.41, 0.83)]))
+            path.addLines(points([(0.61, 0.2), (0.84, 0.81)]))
+        }
         return path
     }
 }
@@ -405,8 +411,9 @@ private struct PlumaMusicSideBar: View {
         }
     }
 
-    private func sign<Content: View>(_ content: Content, share: CGFloat) -> some View {
-        content
+    private func sign(_ page: PlumaMusicPager.Page, share: CGFloat) -> some View {
+        PlumaMusicPageSign(page: page).stroke(style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+        .frame(width: 24.0, height: 24.0)
         .foregroundColor(share > 0.5 ? self.model.theme.accent : self.model.theme.primary)
         .frame(width: PlumaMusicSideBar.cell, height: PlumaMusicSideBar.cell)
     }
@@ -415,8 +422,8 @@ private struct PlumaMusicSideBar: View {
         let progress = self.pager.progress
         let middle = 1.0 - abs(progress - 0.5) * 2.0
         return VStack(spacing: PlumaMusicSideBar.inside) {
-            self.sign(Image(systemName: "house.fill").font(.system(size: 18.0, weight: .semibold)), share: 1.0 - progress)
-            self.sign(PlumaMusicShelfSign().stroke(style: StrokeStyle(lineWidth: 2.0, lineCap: .round)).frame(width: 24.0, height: 24.0), share: progress)
+            self.sign(.home, share: 1.0 - progress)
+            self.sign(.library, share: progress)
         }
         .background(alignment: .top) {
             // The mark stretches on its way from one page to the other.
