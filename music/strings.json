@@ -2291,6 +2291,48 @@
     },
     {
       "keys": {
+        "android": "PlumaMusicNoClip",
+        "ios": "Pluma.Music.NoClip",
+        "macos": "Pluma.Music.NoClip",
+        "tdesktop": "lng_pluma_music_no_clip",
+        "webk": "Pluma.Music.NoClip"
+      },
+      "text": {
+        "en": "This track has no music video.",
+        "ar": "لا يوجد فيديو لهذه الأغنية.",
+        "de": "Zu diesem Titel gibt es kein Musikvideo.",
+        "es": "Esta canción no tiene videoclip.",
+        "it": "Questo brano non ha un videoclip.",
+        "ko": "이 곡에는 뮤직비디오가 없습니다.",
+        "nl": "Dit nummer heeft geen videoclip.",
+        "pt-br": "Esta faixa não tem videoclipe.",
+        "ru": "У этого трека нет клипа.",
+        "uk": "У цього треку немає кліпу."
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicComment",
+        "ios": "Pluma.Music.Comment",
+        "macos": "Pluma.Music.Comment",
+        "tdesktop": "lng_pluma_music_comment",
+        "webk": "Pluma.Music.Comment"
+      },
+      "text": {
+        "en": "Comment…",
+        "ar": "تعليق…",
+        "de": "Kommentar…",
+        "es": "Comentario…",
+        "it": "Commento…",
+        "ko": "댓글…",
+        "nl": "Opmerking…",
+        "pt-br": "Comentário…",
+        "ru": "Комментарий…",
+        "uk": "Коментар…"
+      }
+    },
+    {
+      "keys": {
         "android": "PlumaMusicDownload",
         "ios": "Pluma.Music.Download",
         "macos": "Pluma.Music.Download",
@@ -3106,6 +3148,195 @@
         "pt-br": "Novidades dos seus artistas",
         "ru": "Свежее от ваших исполнителей",
         "uk": "Свіже від ваших виконавців"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicLiked",
+        "ios": "Pluma.Music.Liked",
+        "macos": "Pluma.Music.Liked",
+        "tdesktop": "lng_pluma_music_liked",
+        "webk": "Pluma.Music.Liked"
+      },
+      "text": {
+        "en": "Liked songs",
+        "ar": "الأغاني المفضلة",
+        "de": "Lieblingssongs",
+        "es": "Canciones que te gustan",
+        "it": "Brani che ti piacciono",
+        "ko": "좋아요 표시한 곡",
+        "nl": "Favoriete nummers",
+        "pt-br": "Músicas curtidas",
+        "ru": "Понравившиеся",
+        "uk": "Вподобані"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicLikedText",
+        "ios": "Pluma.Music.LikedText",
+        "macos": "Pluma.Music.LikedText",
+        "tdesktop": "lng_pluma_music_liked_text",
+        "webk": "Pluma.Music.LikedText"
+      },
+      "text": {
+        "en": "Tap the heart next to a track and it will show up here.",
+        "ar": "اضغط على القلب بجانب أي مقطع وسيظهر هنا.",
+        "de": "Tippe auf das Herz neben einem Titel, dann erscheint er hier.",
+        "es": "Toca el corazón junto a una canción y aparecerá aquí.",
+        "it": "Tocca il cuore accanto a un brano e lo troverai qui.",
+        "ko": "트랙 옆의 하트를 누르면 여기에 표시됩니다.",
+        "nl": "Tik op het hartje naast een nummer en het verschijnt hier.",
+        "pt-br": "Toque no coração ao lado de uma faixa e ela aparecerá aqui.",
+        "ru": "Нажмите на сердечко у трека, и он появится здесь.",
+        "uk": "Натисніть на серце біля треку, і він з’явиться тут."
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicAddedToLiked",
+        "ios": "Pluma.Music.AddedToLiked",
+        "macos": "Pluma.Music.AddedToLiked",
+        "tdesktop": "lng_pluma_music_added_to_liked",
+        "webk": "Pluma.Music.AddedToLiked"
+      },
+      "text": {
+        "en": "Added to Liked songs",
+        "ar": "تمت الإضافة إلى الأغاني المفضلة",
+        "de": "Zu Lieblingssongs hinzugefügt",
+        "es": "Añadida a Canciones que te gustan",
+        "it": "Aggiunto ai Brani che ti piacciono",
+        "ko": "좋아요 표시한 곡에 추가됨",
+        "nl": "Toegevoegd aan Favoriete nummers",
+        "pt-br": "Adicionada às Músicas curtidas",
+        "ru": "Добавлено в «Понравившиеся»",
+        "uk": "Додано до «Вподобаних»"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicRemovedFromLiked",
+        "ios": "Pluma.Music.RemovedFromLiked",
+        "macos": "Pluma.Music.RemovedFromLiked",
+        "tdesktop": "lng_pluma_music_removed_from_liked",
+        "webk": "Pluma.Music.RemovedFromLiked"
+      },
+      "text": {
+        "en": "Removed from Liked songs",
+        "ar": "تمت الإزالة من الأغاني المفضلة",
+        "de": "Aus Lieblingssongs entfernt",
+        "es": "Eliminada de Canciones que te gustan",
+        "it": "Rimosso dai Brani che ti piacciono",
+        "ko": "좋아요 표시한 곡에서 삭제됨",
+        "nl": "Verwijderd uit Favoriete nummers",
+        "pt-br": "Removida das Músicas curtidas",
+        "ru": "Убрано из «Понравившихся»",
+        "uk": "Прибрано з «Вподобаних»"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicGo",
+        "ios": "Pluma.Music.Go",
+        "macos": "Pluma.Music.Go",
+        "tdesktop": "lng_pluma_music_go",
+        "webk": "Pluma.Music.Go"
+      },
+      "text": {
+        "en": "View",
+        "ar": "عرض",
+        "de": "Ansehen",
+        "es": "Ver",
+        "it": "Apri",
+        "ko": "보기",
+        "nl": "Bekijken",
+        "pt-br": "Ver",
+        "ru": "Перейти",
+        "uk": "Перейти"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicChooseCover",
+        "ios": "Pluma.Music.ChooseCover",
+        "macos": "Pluma.Music.ChooseCover",
+        "tdesktop": "lng_pluma_music_choose_cover",
+        "webk": "Pluma.Music.ChooseCover"
+      },
+      "text": {
+        "en": "Choose cover",
+        "ar": "اختيار غلاف",
+        "de": "Cover auswählen",
+        "es": "Elegir portada",
+        "it": "Scegli copertina",
+        "ko": "커버 선택",
+        "nl": "Hoes kiezen",
+        "pt-br": "Escolher capa",
+        "ru": "Выбрать обложку",
+        "uk": "Вибрати обкладинку"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicAutomaticCover",
+        "ios": "Pluma.Music.AutomaticCover",
+        "macos": "Pluma.Music.AutomaticCover",
+        "tdesktop": "lng_pluma_music_automatic_cover",
+        "webk": "Pluma.Music.AutomaticCover"
+      },
+      "text": {
+        "en": "Use the drawn cover",
+        "ar": "استخدام الغلاف المرسوم",
+        "de": "Gezeichnetes Cover verwenden",
+        "es": "Usar la portada dibujada",
+        "it": "Usa la copertina disegnata",
+        "ko": "그려진 커버 사용",
+        "nl": "Getekende hoes gebruiken",
+        "pt-br": "Usar a capa desenhada",
+        "ru": "Вернуть рисованную обложку",
+        "uk": "Повернути мальовану обкладинку"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicCoverChanged",
+        "ios": "Pluma.Music.CoverChanged",
+        "macos": "Pluma.Music.CoverChanged",
+        "tdesktop": "lng_pluma_music_cover_changed",
+        "webk": "Pluma.Music.CoverChanged"
+      },
+      "text": {
+        "en": "Cover updated",
+        "ar": "تم تحديث الغلاف",
+        "de": "Cover aktualisiert",
+        "es": "Portada actualizada",
+        "it": "Copertina aggiornata",
+        "ko": "커버를 변경했습니다",
+        "nl": "Hoes bijgewerkt",
+        "pt-br": "Capa atualizada",
+        "ru": "Обложка обновлена",
+        "uk": "Обкладинку оновлено"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicSong",
+        "ios": "Pluma.Music.Song",
+        "macos": "Pluma.Music.Song",
+        "tdesktop": "lng_pluma_music_song",
+        "webk": "Pluma.Music.Song"
+      },
+      "text": {
+        "en": "Song",
+        "ar": "أغنية",
+        "de": "Song",
+        "es": "Canción",
+        "it": "Brano",
+        "ko": "곡",
+        "nl": "Nummer",
+        "pt-br": "Música",
+        "ru": "Песня",
+        "uk": "Пісня"
       }
     }
   ]

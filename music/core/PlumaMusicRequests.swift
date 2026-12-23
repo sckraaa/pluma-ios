@@ -141,6 +141,26 @@ public struct PlumaMusicTrackFile: Equatable {
     }
 }
 
+/// Where the account stopped listening, on any of its devices: the part of the queue around the track, and the second.
+public struct PlumaMusicPlace: Equatable {
+    public let queue: [PlumaMusicTrack]
+    public let index: Int
+    public let position: Int32
+    public let date: Int32
+
+    public init(queue: [PlumaMusicTrack], index: Int, position: Int32, date: Int32) {
+        self.queue = queue
+        self.index = index
+        self.position = position
+        self.date = date
+    }
+
+    /// The track to go on with; nil when there is none.
+    public var track: PlumaMusicTrack? {
+        return self.queue.isEmpty ? nil : self.queue[max(0, min(self.index, self.queue.count - 1))]
+    }
+}
+
 public enum PlumaMusicFilter: Equatable {
     case all
     case tracks
@@ -378,6 +398,16 @@ public final class PlumaMusicRequests {
         |> distinctUntilChanged
     }
 
+    /// The methods of the second version of the section: hints with pictures, the place of listening, covers of playlists.
+    private var hasSecondVersion: Signal<Bool, PlumaMusicError> {
+        return self.network.plumaMusicVersion
+        |> mapToSignal { version -> Signal<Bool, NoError> in
+            return version.flatMap { .single($0 >= 2) } ?? .never()
+        }
+        |> take(1)
+        |> castError(PlumaMusicError.self)
+    }
+
     /// The tracks whose document was replaced while it was being read: a player reads the new one.
     public func replacedTrackFiles() -> Signal<Int64, NoError> {
         return self.files.replacedTracks()
@@ -418,6 +448,11 @@ public final class PlumaMusicRequests {
     public func suggestions(query: String) -> Signal<[String], PlumaMusicError> {
         return self.network.request(Api.functions.plumaMusic.getSuggestions(q: query))
         |> mapError(PlumaMusicError.init)
+    }
+
+    /// What a person may mean by the beginning of a word: tracks, artists and albums themselves, a few of each.
+    public func hints(query: String) -> Signal<PlumaMusicItems, PlumaMusicError> {
+        return self.items(self.network.request(Api.functions.plumaMusic.getHints(q: query)))
     }
 
     public func tracks(ids: [Int64]) -> Signal<[PlumaMusicTrack], PlumaMusicError> {
@@ -507,6 +542,33 @@ public final class PlumaMusicRequests {
         |> map(PlumaMusicPlaylist.init(apiPlaylist:))
     }
 
+    /// Gives a playlist the person's own picture (JPEG); nil brings back the one the server draws of its tracks.
+    public func setPlaylistCover(_ playlist: PlumaMusicPlaylist, picture: Data?) -> Signal<PlumaMusicPlaylist, PlumaMusicError> {
+        let network = self.network
+        func set(_ file: Api.InputFile?) -> Signal<PlumaMusicPlaylist, PlumaMusicError> {
+            return network.request(Api.functions.plumaMusic.setPlaylistCover(flags: file != nil ? (1 << 0) : 0, playlist: playlist.apiInput, file: file))
+            |> mapError(PlumaMusicError.init)
+            |> map(PlumaMusicPlaylist.init(apiPlaylist:))
+        }
+        guard let picture else {
+            return set(nil)
+        }
+        return multipartUpload(network: network, postbox: self.postbox, source: .data(picture), encrypt: false, tag: TelegramMediaResourceFetchTag(statsCategory: .image, userContentType: .image), hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false)
+        |> mapError { _ -> PlumaMusicError in
+            return .unavailable
+        }
+        |> mapToSignal { result -> Signal<PlumaMusicPlaylist, PlumaMusicError> in
+            switch result {
+            case let .inputFile(file):
+                return set(file)
+            case .progress:
+                return .complete()
+            default:
+                return .fail(.unavailable)
+            }
+        }
+    }
+
     public func deletePlaylist(_ playlist: PlumaMusicPlaylist) -> Signal<Never, PlumaMusicError> {
         return self.confirmation(self.network.request(Api.functions.plumaMusic.deletePlaylist(playlist: playlist.apiInput)))
     }
@@ -594,6 +656,29 @@ public final class PlumaMusicRequests {
             apiState = .plumaMusicPlaybackStopped
         }
         return self.confirmation(self.network.request(Api.functions.plumaMusic.reportPlayback(id: trackId, position: position, state: apiState), automaticFloodWait: false))
+    }
+
+    /// Where the account stopped listening on whichever of its devices was the last.
+    public func place() -> Signal<PlumaMusicPlace, PlumaMusicError> {
+        let network = self.network
+        return self.hasSecondVersion
+        |> mapToSignal { value -> Signal<PlumaMusicPlace, PlumaMusicError> in
+            guard value else {
+                return .fail(.unavailable)
+            }
+            return network.request(Api.functions.plumaMusic.getPlayer())
+            |> mapError(PlumaMusicError.init)
+            |> map { result -> PlumaMusicPlace in
+                switch result {
+                case let .player(data):
+                    return PlumaMusicPlace(queue: data.queue.map(PlumaMusicTrack.init(apiTrack:)), index: Int(data.index), position: data.position, date: data.date)
+                }
+            }
+        }
+    }
+
+    public func savePlace(queue: [Int64], index: Int32, position: Int32) -> Signal<Never, PlumaMusicError> {
+        return self.confirmation(self.network.request(Api.functions.plumaMusic.savePlayer(queue: queue, index: index, position: position), automaticFloodWait: false))
     }
 
     // MARK: -

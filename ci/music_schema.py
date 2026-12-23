@@ -19,7 +19,8 @@ import zlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OWN = ROOT / "music" / "schema" / "pluma_own.tl"
 FUNCTIONS = "---functions---"
-# The one section there is, and the param of initConnection that declares it.
+TYPES = "---types---"
+# The capability there is, and the param of initConnection that declares it.
 CAPABILITY = "music"
 PARAM = "pluma_music"
 
@@ -49,36 +50,43 @@ def line_id(line):
 
 def own(text=None):
     """(version of the capability, constructor lines, method lines) of
-    pluma_own.tl; every line under the header of the capability, with the id
-    TL gives it."""
+    pluma_own.tl; every line under a header of the capability, with the id
+    TL gives it. A later section is the next version of the capability, which
+    has all the lines before it: a build declares the last one."""
     if text is None:
         try:
             text = OWN.read_text(encoding="utf-8")
         except OSError as e:
             raise SchemaError(f"music/schema/pluma_own.tl: {e}") from None
-    version, constructors, functions, names, ids = None, [], None, set(), set()
+    version, constructors, functions, names, ids = None, [], [], set(), set()
+    lines = constructors
     for n, raw in enumerate(text.splitlines(), 1):
         where, line = f"pluma_own.tl:{n}", raw.strip()
         header = _CAPABILITY.fullmatch(line)
         if header:
-            # A second section (a new version, another capability) needs a
-            # decision of its own: which lines a declared version brings.
-            if version is not None or header.group(1) != CAPABILITY:
-                raise SchemaError(f"{where}: {line!r}: only one section, of the capability {CAPABILITY}, is known here")
-            version = int(header.group(2))
+            if header.group(1) != CAPABILITY or int(header.group(2)) <= (version or 0):
+                raise SchemaError(f"{where}: {line!r}: a section is a new version of the capability {CAPABILITY}")
+            version, lines = int(header.group(2)), None if version else constructors
             continue
         if not line or line.startswith("//"):
             continue
         if line == FUNCTIONS:
-            if functions is not None:
+            if lines is functions:
                 raise SchemaError(f"{where}: a second {FUNCTIONS}")
-            functions = []
+            lines = functions
+            continue
+        if line == TYPES:
+            if lines is constructors:
+                raise SchemaError(f"{where}: a second {TYPES}")
+            lines = constructors
             continue
         m = _LINE.fullmatch(line)
         if not m:
             raise SchemaError(f"{where}: not a line of a schema: {line!r}")
         if version is None:
             raise SchemaError(f"{where}: {m.group(1)} is under no capability")
+        if lines is None:
+            raise SchemaError(f"{where}: {m.group(1)} is neither under {TYPES} nor under {FUNCTIONS}")
         if "pluma" not in m.group(1).lower():
             raise SchemaError(f"{where}: {m.group(1)}: a name of Pluma's own has \"pluma\" in it")
         want = line_id(line)
@@ -88,7 +96,7 @@ def own(text=None):
             raise SchemaError(f"{where}: {m.group(1)}#{m.group(2)} is there twice")
         names.add(m.group(1))
         ids.add(want)
-        (constructors if functions is None else functions).append(line)
+        lines.append(line)
     if version is None or not constructors or not functions:
         raise SchemaError("pluma_own.tl: no capability, no constructors or no methods")
     return version, constructors, functions
