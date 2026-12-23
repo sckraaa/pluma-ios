@@ -75,7 +75,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The pull request and what it is compared with (ci/notes.sh).
+          fetch-depth: 2
           persist-credentials: false
+      - name: Release notes
+        if: github.event_name == 'pull_request'
+        run: ci/notes.sh
       - name: A mandatory release needs the ad hoc IPA
         if: github.event_name == 'workflow_dispatch' && inputs.mandatory && (!inputs.ipa || vars.PLUMA_TEAM_ID == '')
         run: |
