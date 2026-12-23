@@ -374,7 +374,7 @@ struct PlumaMusicTransferView: View {
 
     private func sendLibrary() {
         self.isReadingLibrary = true
-        PlumaMusicDeviceLibrary.songs { data, failure in
+        PlumaMusicDeviceLibrary.table { data, failure in
             self.isReadingLibrary = false
             let strings = self.model.strings
             switch failure {

@@ -3453,16 +3453,16 @@
         "webk": "Pluma.Music.TransferAppleMusic"
       },
       "text": {
-        "en": "Take from Apple Music",
-        "ar": "النقل من Apple Music",
-        "de": "Aus Apple Music übernehmen",
-        "es": "Traer de Apple Music",
-        "it": "Prendi da Apple Music",
-        "ko": "Apple Music에서 가져오기",
-        "nl": "Overnemen uit Apple Music",
-        "pt-br": "Trazer do Apple Music",
-        "ru": "Взять из Apple Music",
-        "uk": "Взяти з Apple Music"
+        "en": "Take all of Apple Music",
+        "ar": "نقل كل مكتبة Apple Music",
+        "de": "Alles aus Apple Music übernehmen",
+        "es": "Traer todo de Apple Music",
+        "it": "Prendi tutto da Apple Music",
+        "ko": "Apple Music 전체 가져오기",
+        "nl": "Alles uit Apple Music overnemen",
+        "pt-br": "Trazer tudo do Apple Music",
+        "ru": "Взять всё из Apple Music",
+        "uk": "Взяти все з Apple Music"
       }
     },
     {
@@ -3474,16 +3474,16 @@
         "webk": "Pluma.Music.TransferAppleMusicText"
       },
       "text": {
-        "en": "The songs you added to your Apple Music library go to Liked, the newest first. The iPhone will ask for permission.",
-        "ar": "تنتقل الأغاني التي أضفتها إلى مكتبة Apple Music إلى المفضلة، الأحدث أولًا. سيطلب iPhone الإذن.",
-        "de": "Die Titel, die du deiner Apple-Music-Mediathek hinzugefügt hast, kommen zu den gelikten, die neuesten zuerst. Das iPhone fragt nach der Erlaubnis.",
-        "es": "Las canciones que añadiste a tu biblioteca de Apple Music pasan a las que te gustan, primero las más recientes. El iPhone pedirá permiso.",
-        "it": "I brani che hai aggiunto alla libreria di Apple Music passano tra i preferiti, prima i più recenti. L’iPhone chiederà il permesso.",
-        "ko": "Apple Music 보관함에 추가한 곡이 좋아요 표시한 곡으로 옮겨지며, 최근에 추가한 곡이 먼저 나옵니다. iPhone에서 권한을 요청합니다.",
-        "nl": "De nummers die je aan je Apple Music-bibliotheek hebt toegevoegd, gaan naar je favorieten, de nieuwste eerst. De iPhone vraagt om toestemming.",
-        "pt-br": "As músicas que você adicionou à biblioteca do Apple Music vão para as curtidas, as mais recentes primeiro. O iPhone pedirá permissão.",
-        "ru": "Песни, которые вы добавили в медиатеку Apple Music, попадут в понравившиеся, новые — сверху. iPhone спросит разрешение.",
-        "uk": "Пісні, які ви додали до медіатеки Apple Music, потраплять до вподобаних, нові — зверху. iPhone запитає дозвіл."
+        "en": "All your playlists, and the songs you added to the library: they go to Liked, the newest first. The iPhone will ask for permission.",
+        "ar": "كل قوائم التشغيل لديك والأغاني التي أضفتها إلى المكتبة: تنتقل الأغاني إلى المفضلة، الأحدث أولًا. سيطلب iPhone الإذن.",
+        "de": "Alle deine Playlists und die Titel deiner Mediathek. Die Titel kommen zu den gelikten, die neuesten zuerst. Das iPhone fragt nach der Erlaubnis.",
+        "es": "Todas tus listas y las canciones que añadiste a la biblioteca: pasan a las que te gustan, primero las más recientes. El iPhone pedirá permiso.",
+        "it": "Tutte le tue playlist e i brani che hai aggiunto alla libreria: questi passano tra i preferiti, prima i più recenti. L’iPhone chiederà il permesso.",
+        "ko": "모든 플레이리스트와 보관함에 추가한 곡을 옮깁니다. 곡은 좋아요 표시한 곡으로 들어가며, 최근에 추가한 곡이 먼저 나옵니다. iPhone에서 권한을 요청합니다.",
+        "nl": "Al je afspeellijsten en de nummers in je bibliotheek: die gaan naar je favorieten, de nieuwste eerst. De iPhone vraagt om toestemming.",
+        "pt-br": "Todas as suas playlists e as músicas que você adicionou à biblioteca: elas vão para as curtidas, as mais recentes primeiro. O iPhone pedirá permissão.",
+        "ru": "Все ваши плейлисты и песни, добавленные в медиатеку: песни попадут в понравившиеся, новые — сверху. iPhone спросит разрешение.",
+        "uk": "Усі ваші плейлисти й пісні, додані до медіатеки: пісні потраплять до вподобаних, нові — зверху. iPhone запитає дозвіл."
       }
     },
     {
