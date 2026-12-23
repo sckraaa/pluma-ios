@@ -4,6 +4,7 @@ import UIKit
 import Display
 import SwiftSignalKit
 import TelegramCore
+import TelegramPresentationData
 import PlumaMusicSupport
 
 extension PlumaMusicScreenModel {
@@ -16,6 +17,71 @@ extension PlumaMusicScreenModel {
                 return items.flatMap { .single($0) } ?? .fail(.unavailable)
             }
         })
+    }
+}
+
+/// The playlists the section keeps itself: what the person likes, has listened to, and has on the device.
+enum PlumaMusicOwnPlaylist: CaseIterable {
+    case liked
+    case recent
+    case downloads
+
+    func title(_ strings: PresentationStrings) -> String {
+        switch self {
+        case .liked:
+            return strings.Pluma_Music_Liked
+        case .recent:
+            return strings.Pluma_Music_Home_Recent
+        case .downloads:
+            return strings.Pluma_Music_Downloaded
+        }
+    }
+
+    var page: PlumaMusicPage {
+        switch self {
+        case .liked:
+            return .liked
+        case .recent:
+            return .history
+        case .downloads:
+            return .downloads
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .liked:
+            return "heart.fill"
+        case .recent:
+            return "clock.fill"
+        case .downloads:
+            return "arrow.down"
+        }
+    }
+
+    var colors: [UInt32] {
+        switch self {
+        case .liked:
+            return PlumaMusicPalette.colors(place: 5)
+        case .recent:
+            return PlumaMusicPalette.colors(place: 2)
+        case .downloads:
+            return PlumaMusicPalette.colors(place: 4)
+        }
+    }
+}
+
+struct PlumaMusicOwnCover: View {
+    let playlist: PlumaMusicOwnPlaylist
+    let side: CGFloat
+
+    var body: some View {
+        PlumaMusicPaintedCover(colors: self.playlist.colors, title: "", side: self.side)
+        .overlay {
+            Image(systemName: self.playlist.symbol).font(.system(size: self.side * 0.34, weight: .bold)).foregroundColor(.white)
+            .shadow(color: .black.opacity(0.18), radius: self.side * 0.04, y: self.side * 0.015)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -52,16 +118,41 @@ struct PlumaMusicLibraryView: View {
         }
     }
 
+    /// The playlists the section keeps itself.
+    private var own: some View {
+        let spacing: CGFloat = 12.0
+        let side = max(1.0, floor(min(180.0, (self.model.contentWidth - PlumaMusicTheme.margin * 2.0 - spacing * 2.0) / 3.0)))
+        return HStack(alignment: .top, spacing: spacing) {
+            ForEach(PlumaMusicOwnPlaylist.allCases, id: \.self) { playlist in
+                Button {
+                    PlumaMusicHaptic.tick()
+                    self.model.open(playlist.page)
+                } label: {
+                    VStack(alignment: .leading, spacing: 7.0) {
+                        PlumaMusicOwnCover(playlist: playlist, side: side)
+                        Text(playlist.title(self.model.strings)).font(self.model.theme.font(15.0)).foregroundColor(self.model.theme.primary).lineLimit(2).multilineTextAlignment(.leading)
+                    }
+                    .frame(width: side, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PlumaMusicPressStyle())
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.horizontal, PlumaMusicTheme.margin)
+        .padding(.top, 20.0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     var body: some View {
         let strings = self.model.strings
         VStack(alignment: .leading, spacing: 0.0) {
             self.row(strings.Pluma_Music_Playlists, symbol: "music.note.list", .libraryPlaylists)
             self.row(strings.Pluma_Music_Artists, symbol: "music.mic", .libraryArtists)
             self.row(strings.Pluma_Music_Albums, symbol: "square.stack", .libraryAlbums)
-            self.row(strings.Pluma_Music_Tracks, symbol: "music.note", .libraryTracks)
-            self.row(strings.Pluma_Music_Downloaded, symbol: "arrow.down.circle", .downloads)
-            self.row(strings.Pluma_Music_History, symbol: "clock", isLast: true, .history)
-            PlumaMusicLoading(state: self.list.state, retry: { self.list.reload() }) { items in
+            self.row(strings.Pluma_Music_Tracks, symbol: "music.note", isLast: true, .libraryTracks)
+            self.own
+            PlumaMusicLoading(state: self.list.state, skeleton: .grid, retry: { self.list.reload() }) { items in
                 if items.isEmpty {
                     PlumaMusicNotice(symbol: "music.note.house", title: strings.Pluma_Music_Empty, text: strings.Pluma_Music_EmptyLibraryText)
                 } else if !items.albums.isEmpty || !items.playlists.isEmpty {
@@ -124,7 +215,7 @@ struct PlumaMusicLibraryPart: View {
             if self.filter == .playlists {
                 self.newPlaylist
             }
-            PlumaMusicLoading(state: self.list.state, retry: { self.list.reload() }) { items in
+            PlumaMusicLoading(state: self.list.state, skeleton: self.filter == .albums ? .grid : .rows, retry: { self.list.reload() }) { items in
                 if items.isEmpty {
                     if self.filter != .playlists {
                         PlumaMusicNotice(symbol: "music.note.house", title: strings.Pluma_Music_Empty, text: strings.Pluma_Music_EmptyLibraryText)
@@ -199,26 +290,3 @@ struct PlumaMusicLibraryPart: View {
     }
 }
 
-/// What was listened to, the last first.
-struct PlumaMusicHistoryView: View {
-    @EnvironmentObject private var model: PlumaMusicScreenModel
-    @ObservedObject var list: PlumaMusicList
-
-    var body: some View {
-        let strings = self.model.strings
-        PlumaMusicLoading(state: self.list.state, retry: { self.list.reload() }) { items in
-            if items.isEmpty {
-                PlumaMusicNotice(symbol: "clock", title: strings.Pluma_Music_Empty, text: strings.Pluma_Music_EmptyHistoryText)
-            } else {
-                LazyVStack(alignment: .leading, spacing: 0.0) {
-                    ForEach(items.tracks, id: \.id) { track in
-                        PlumaMusicTrackRow(track: track, isLast: track.id == items.tracks.last?.id, action: {
-                            self.model.tap(track, in: items.tracks)
-                        })
-                    }
-                    PlumaMusicListEnd(list: self.list, loaded: items.tracks.count)
-                }
-            }
-        }
-    }
-}

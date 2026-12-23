@@ -70,7 +70,7 @@ struct PlumaMusicHomeView: View {
     @ObservedObject var home: PlumaMusicHomeModel
 
     var body: some View {
-        PlumaMusicLoading(state: self.home.state, retry: { self.home.refresh() }) { layout in
+        PlumaMusicLoading(state: self.home.state, skeleton: .shelves, retry: { self.home.refresh() }) { layout in
             if layout.isEmpty {
                 PlumaMusicNotice(symbol: "music.note", title: self.model.strings.Pluma_Music_Empty)
             } else {
@@ -101,7 +101,7 @@ struct PlumaMusicHomeView: View {
                         PlumaMusicCard(title: track.title, subtitle: track.performer, action: {
                             self.model.tap(track, in: layout.recentTracks)
                         }, picture: {
-                            PlumaMusicCover(image: track.cover, kind: .track, side: PlumaMusicTheme.card)
+                            PlumaMusicCover(track: track, side: PlumaMusicTheme.card)
                         })
                     }
                 }
@@ -293,7 +293,7 @@ private struct PlumaMusicPickCard: View {
             ZStack {
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                     let place = Double(index) - Double(tracks.count - 1) / 2.0
-                    PlumaMusicCover(image: track.cover, kind: .track, side: 80.0, radius: 12.0)
+                    PlumaMusicCover(track: track, side: 80.0, radius: 12.0)
                     .shadow(color: .black.opacity(0.35), radius: 10.0, y: 6.0)
                     .rotationEffect(.degrees(place * 11.0 + 4.0), anchor: .bottom)
                     .offset(x: CGFloat(place) * 20.0, y: place == 0.0 ? -8.0 : 0.0)

@@ -154,11 +154,33 @@ public enum PlumaMusic {
         func open(_ page: PlumaMusicPage) {
             navigationController()?.pushViewController(PlumaMusicPageScreen(context: context, page: page))
         }
+        // The notice of what was done, over the chat; its button leads to where it is to be seen.
+        func say(_ text: String, page: PlumaMusicPage?) {
+            guard let navigationController = navigationController() else {
+                return
+            }
+            PlumaMusicHaptic.success()
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            navigationController.presentOverlay(controller: UndoOverlayController(presentationData: presentationData, content: .succeed(text: text, timeout: page != nil ? 4.0 : 3.0, customUndoText: page != nil ? strings.Pluma_Music_Go : nil), elevatedLayout: true, action: { action in
+                if case .undo = action, let page {
+                    open(page)
+                }
+                return true
+            }))
+        }
         library.loadIfNeeded()
         let isSaved = library.current.contains(.track(track.id))
         var result = [MessageAction(title: isSaved ? strings.Pluma_Music_RemoveFromLibrary : strings.Pluma_Music_AddToLibrary, icon: icon(isSaved ? "heart.slash" : "heart"), perform: {
-            let _ = library.set(.track(track.id), value: !isSaved).startStandalone()
+            let _ = (library.set(.track(track.id), value: !isSaved)
+            |> deliverOnMainQueue).startStandalone(completed: {
+                say(isSaved ? strings.Pluma_Music_RemovedFromLiked : strings.Pluma_Music_AddedToLiked, page: isSaved ? nil : .liked)
+            })
         })]
+        result.append(MessageAction(title: strings.Pluma_Music_AddToPlaylist, icon: icon("music.note.list"), perform: {
+            navigationController()?.pushViewController(PlumaMusicPlaylistPickerScreen(context: context, tracks: [track], added: { playlist in
+                say(strings.Pluma_Music_AddedToPlaylist, page: .playlist(playlist, isSaved: true))
+            }))
+        }))
         if track.albumId != nil {
             result.append(MessageAction(title: strings.Pluma_Music_OpenAlbum, icon: icon("square.stack"), perform: {
                 open(.albumOfTrack(track))
@@ -186,7 +208,9 @@ final class PlumaMusicContext {
     let library: PlumaMusicLibrary
     let covers: PlumaMusicCovers
     let offline: PlumaMusicOfflineStore
+    let place: PlumaMusicPlaceStore
     private let reporter: PlumaMusicPlaybackReporter
+    private let placeKeeper: PlumaMusicPlaceKeeper
     let home: PlumaMusicHomeModel
 
     private static var associationKey: UInt8 = 0
@@ -232,6 +256,8 @@ final class PlumaMusicContext {
         self.reporter = PlumaMusicPlaybackReporter(context: context, requests: self.requests, isPreview: { [weak player] playlistId in
             return player?.isPreview(playlistId) ?? false
         })
+        self.place = context.engine.plumaMusicPlace
+        self.placeKeeper = PlumaMusicPlaceKeeper(context: context, store: self.place, player: player)
         self.covers = PlumaMusicCovers(engine: context.engine)
         self.home = PlumaMusicHomeModel(requests: self.requests)
         self.player.trackFailed = { [weak self] track, error in

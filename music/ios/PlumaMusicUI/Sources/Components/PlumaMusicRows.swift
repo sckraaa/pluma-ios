@@ -11,11 +11,16 @@ struct PlumaMusicScroll<Content: View>: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     @StateObject private var player: PlumaMusicNowPlaying
     private let extraTop: CGFloat
+    private let hasBar: Bool
+    private let scrolled: (() -> Void)?
     private let content: Content
 
-    init(model: PlumaMusicScreenModel, extraTop: CGFloat = 0.0, @ViewBuilder content: () -> Content) {
-        self._player = StateObject(wrappedValue: PlumaMusicNowPlaying(context: model.context))
+    /// `player`: the screen has one bar of the player for several of these, and shows it itself.
+    init(model: PlumaMusicScreenModel, extraTop: CGFloat = 0.0, player: PlumaMusicNowPlaying? = nil, scrolled: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
+        self._player = StateObject(wrappedValue: player ?? PlumaMusicNowPlaying(context: model.context))
         self.extraTop = extraTop
+        self.hasBar = player == nil
+        self.scrolled = scrolled
         self.content = content()
     }
 
@@ -30,11 +35,20 @@ struct PlumaMusicScroll<Content: View>: View {
                     VStack(alignment: .leading, spacing: 0.0) {
                         Color.clear.frame(height: self.model.insets.top + self.extraTop).id(PlumaMusicScroll.top)
                         self.content
-                        Color.clear.frame(height: self.model.insets.bottom + 24.0 + (self.player.item != nil ? PlumaMusicMiniPlayer.height + 8.0 : 0.0))
+                        Color.clear.frame(height: self.model.insets.bottom + 24.0 + (self.player.isShown ? PlumaMusicMiniPlayer.height + 8.0 : 0.0))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, self.model.insets.left)
                     .padding(.trailing, self.model.insets.right)
+                    .background {
+                        if let scrolled = self.scrolled {
+                            GeometryReader { geometry in
+                                Color.clear.onChange(of: geometry.frame(in: .global).minY) { _ in
+                                    scrolled()
+                                }
+                            }
+                        }
+                    }
                 }
                 .onChange(of: self.model.scrollToTopToken) { _ in
                     withAnimation {
@@ -42,7 +56,9 @@ struct PlumaMusicScroll<Content: View>: View {
                     }
                 }
             }
-            PlumaMusicMiniPlayer(player: self.player)
+            if self.hasBar {
+                PlumaMusicMiniPlayer(player: self.player)
+            }
         }
         .background(self.model.theme.background)
     }
@@ -296,7 +312,7 @@ struct PlumaMusicTrackRow: View {
             .padding(.trailing, 10.0)
         case .cover, .place:
             ZStack {
-                PlumaMusicCover(image: self.track.cover, kind: .track, side: 48.0, radius: PlumaMusicTheme.pictureRadius)
+                PlumaMusicCover(track: self.track, side: 48.0, radius: PlumaMusicTheme.pictureRadius)
                 if let phase = self.phase {
                     RoundedRectangle(cornerRadius: PlumaMusicTheme.pictureRadius, style: .continuous).fill(Color.black.opacity(0.55)).frame(width: 48.0, height: 48.0)
                     self.indicator(phase, color: .white)
@@ -326,12 +342,6 @@ struct PlumaMusicTrackRow: View {
         if self.track.isUnavailable {
             parts.append(strings.Pluma_Music_TrackUnavailable)
         }
-        switch self.phase {
-        case .waiting:
-            parts.append(strings.Pluma_Music_Preparing)
-        case .playing, .paused, nil:
-            break
-        }
         if self.model.saved.contains(.track(self.track.id)) {
             parts.append(strings.Pluma_Music_AddedToLibrary)
         }
@@ -346,13 +356,13 @@ struct PlumaMusicTrackRow: View {
                     self.leadView
                     VStack(alignment: .leading, spacing: 1.0) {
                         HStack(spacing: 5.0) {
-                            Text(self.track.title).font(theme.font(17.0)).foregroundColor(self.phase != nil ? theme.accent : theme.primary).lineLimit(1)
+                            PlumaMusicLine(text: self.track.title, font: theme.font(17.0), color: self.phase != nil ? theme.accent : theme.primary, isGliding: self.phase != nil)
                             if self.track.isExplicit {
                                 Image(systemName: "e.square.fill").font(.system(size: 13.0)).foregroundColor(theme.secondary)
                             }
                         }
-                        if !self.isNumbered || self.phase == .waiting {
-                            Text(self.phase == .waiting ? self.model.strings.Pluma_Music_Preparing : self.track.performer).font(theme.font(15.0)).foregroundColor(theme.secondary).lineLimit(1)
+                        if !self.isNumbered {
+                            Text(self.track.performer).font(theme.font(15.0)).foregroundColor(theme.secondary).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 8.0)
@@ -501,10 +511,29 @@ extension PlumaMusicNotice {
 struct PlumaMusicLoading<Value: Equatable, Content: View>: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     let state: PlumaMusicLoad<Value>
+    var skeleton: PlumaMusicSkeleton.Kind = .rows
     let retry: () -> Void
     @ViewBuilder let content: (Value) -> Content
 
     var body: some View {
+        ZStack(alignment: .top) {
+            self.current
+        }
+        .animation(.easeOut(duration: 0.25), value: self.stage)
+    }
+
+    private var stage: Int {
+        switch self.state {
+        case .loading:
+            return 0
+        case .failed:
+            return 1
+        case .ready:
+            return 2
+        }
+    }
+
+    @ViewBuilder private var current: some View {
         switch self.state {
         case .loading:
             if self.model.isOffline {
@@ -514,12 +543,15 @@ struct PlumaMusicLoading<Value: Equatable, Content: View>: View {
                     self.model.open(.downloads)
                 }))
             } else {
-                ProgressView().progressViewStyle(.circular).frame(maxWidth: .infinity).padding(.top, 80.0)
+                PlumaMusicSkeleton(kind: self.skeleton)
             }
         case let .failed(error):
             PlumaMusicNotice(error: error, model: self.model, retry: self.retry)
         case let .ready(value):
-            self.content(value)
+            VStack(alignment: .leading, spacing: 0.0) {
+                self.content(value)
+            }
+            .transition(.opacity)
         }
     }
 }

@@ -30,6 +30,8 @@ enum PlumaMusicPage {
     case libraryPlaylists
     case downloads
     case history
+    /// The tracks with a heart, as a playlist.
+    case liked
 }
 
 /// What a screen of the section shares with its views: the theme, the texts, the room the app's bars take, what plays and
@@ -52,12 +54,18 @@ final class PlumaMusicScreenModel: ObservableObject {
     @Published var size = CGSize()
     /// Where the screen begins in its window: a card of a modal screen does not begin at the top.
     var origin: CGFloat = 0.0
+    /// The views with swipes of their own, in the window: neither the pages nor the app's screens and tabs move there.
+    var ownAreas: [String: CGRect] = [:]
     @Published private(set) var playback: PlumaMusicPlayer.State?
     @Published private(set) var saved = PlumaMusicLibrary.Ids()
     /// The music on the device.
     @Published private(set) var offline = PlumaMusicOffline.empty
     /// The device has no network: only what is on it plays.
     @Published private(set) var isOffline = false
+
+    func isOwnArea(_ point: CGPoint) -> Bool {
+        return self.ownAreas.values.contains(where: { $0.contains(point) })
+    }
 
     private enum Reach {
         case none
@@ -177,9 +185,18 @@ final class PlumaMusicScreenModel: ObservableObject {
 
     // MARK: Messages
 
-    func toast(_ text: String, isDone: Bool = true) {
-        let content: UndoOverlayContent = isDone ? .succeed(text: text, timeout: 3.0, customUndoText: nil) : .info(title: nil, text: text, timeout: 3.0, customUndoText: nil)
-        self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: self.playback != nil, action: { _ in
+    /// `page`: where what was done is to be seen; the notice has a button that leads there.
+    func toast(_ text: String, isDone: Bool = true, page: PlumaMusicPage? = nil) {
+        let content: UndoOverlayContent = isDone ? .succeed(text: text, timeout: page != nil ? 4.0 : 3.0, customUndoText: page != nil ? self.strings.Pluma_Music_Go : nil) : .info(title: nil, text: text, timeout: 3.0, customUndoText: nil)
+        if isDone {
+            PlumaMusicHaptic.success()
+        } else {
+            PlumaMusicHaptic.error()
+        }
+        self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: self.playback != nil, action: { [weak self] action in
+            if case .undo = action, let page {
+                self?.open(page)
+            }
             return true
         }), in: .current)
     }
@@ -422,6 +439,7 @@ final class PlumaMusicScreenModel: ObservableObject {
     // MARK: The library
 
     func toggleSaved(_ item: PlumaMusicItem) {
+        PlumaMusicHaptic.tap()
         self.setSaved(item, value: !self.saved.contains(item))
     }
 
@@ -435,17 +453,36 @@ final class PlumaMusicScreenModel: ObservableObject {
         }, completed: { [weak self] in
             completion?(true)
             if let self {
-                self.toast(value ? self.strings.Pluma_Music_AddedToLibrary : self.strings.Pluma_Music_RemovedFromLibrary)
+                if case .track = item {
+                    self.toast(value ? self.strings.Pluma_Music_AddedToLiked : self.strings.Pluma_Music_RemovedFromLiked, page: value ? .liked : nil)
+                } else {
+                    self.toast(value ? self.strings.Pluma_Music_AddedToLibrary : self.strings.Pluma_Music_RemovedFromLibrary)
+                }
             }
         })
     }
 
     func addToPlaylist(_ tracks: [PlumaMusicTrack]) {
-        self.push(PlumaMusicPlaylistPickerScreen(context: self.context, tracks: tracks, added: { [weak self] in
+        self.push(PlumaMusicPlaylistPickerScreen(context: self.context, tracks: tracks, added: { [weak self] playlist in
             if let self {
-                self.toast(self.strings.Pluma_Music_AddedToPlaylist)
+                self.toast(self.strings.Pluma_Music_AddedToPlaylist, page: .playlist(playlist, isSaved: true))
             }
         }))
+    }
+
+    /// `picture`: the person's own cover; nil for the one that is drawn of the tracks.
+    func setCover(_ playlist: PlumaMusicPlaylist, picture: Data?) {
+        let _ = (self.music.requests.setPlaylistCover(playlist, picture: picture)
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
+            if let self {
+                self.music.library.playlistsChanged()
+                self.toast(self.strings.Pluma_Music_CoverChanged)
+            }
+        }, error: { [weak self] _ in
+            if let self {
+                self.toast(self.strings.Pluma_Music_ActionFailed, isDone: false)
+            }
+        })
     }
 
     func createPlaylist() {

@@ -143,13 +143,14 @@ final class PlumaMusicPlaylistEditScreen: PlumaMusicHostScreen {
 private struct PlumaMusicPlaylistForm: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     @ObservedObject var draft: PlumaMusicPlaylistDraft
+    @FocusState private var isTitleFocused: Bool
 
     var body: some View {
         let theme = self.model.theme
         let strings = self.model.strings
         List {
             Section {
-                TextField(strings.Pluma_Music_PlaylistName, text: self.$draft.title).font(theme.font(17.0)).foregroundColor(theme.primary)
+                TextField(strings.Pluma_Music_PlaylistName, text: self.$draft.title).font(theme.font(17.0)).foregroundColor(theme.primary).focused(self.$isTitleFocused)
                 TextField(strings.Pluma_Music_PlaylistAbout, text: self.$draft.about).font(theme.font(17.0)).foregroundColor(theme.primary)
             }
             .listRowBackground(theme.background)
@@ -157,7 +158,7 @@ private struct PlumaMusicPlaylistForm: View {
                 Section {
                     ForEach(self.draft.tracks, id: \.id) { track in
                         HStack(spacing: 12.0) {
-                            PlumaMusicCover(image: track.cover, kind: .track, side: 40.0, radius: PlumaMusicTheme.pictureRadius)
+                            PlumaMusicCover(track: track, side: 40.0, radius: PlumaMusicTheme.pictureRadius)
                             VStack(alignment: .leading, spacing: 1.0) {
                                 Text(track.title).font(theme.font(17.0)).foregroundColor(theme.primary).lineLimit(1)
                                 Text(track.performer).font(theme.font(15.0)).foregroundColor(theme.secondary).lineLimit(1)
@@ -181,16 +182,24 @@ private struct PlumaMusicPlaylistForm: View {
         .padding(.top, self.model.insets.top)
         .padding(.bottom, self.model.insets.bottom)
         .background(theme.background)
+        .onAppear {
+            // A new playlist begins with its name. Once the screen has come up: before that the field takes no focus.
+            if self.draft.title.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    self.isTitleFocused = true
+                }
+            }
+        }
     }
 }
 
 /// Where to add tracks: one's own playlists, or a new one.
 final class PlumaMusicPlaylistPickerScreen: PlumaMusicHostScreen {
     private let tracks: [PlumaMusicTrack]
-    private let added: () -> Void
+    private let added: (PlumaMusicPlaylist) -> Void
     private let addDisposable = MetaDisposable()
 
-    init(context: AccountContext, tracks: [PlumaMusicTrack], added: @escaping () -> Void) {
+    init(context: AccountContext, tracks: [PlumaMusicTrack], added: @escaping (PlumaMusicPlaylist) -> Void) {
         self.tracks = tracks
         self.added = added
         super.init(context: context, hasNavigationBar: true)
@@ -222,21 +231,24 @@ final class PlumaMusicPlaylistPickerScreen: PlumaMusicHostScreen {
         self.dismiss()
     }
 
-    private func finish() {
+    private func finish(_ playlist: PlumaMusicPlaylist) {
         self.model.music.library.playlistsChanged()
-        self.dismiss(completion: self.added)
+        let added = self.added
+        self.dismiss(completion: {
+            added(playlist)
+        })
     }
 
     private func create() {
-        self.model.push(PlumaMusicPlaylistEditScreen(context: self.context, mode: .create(tracks: self.tracks), completion: { [weak self] _ in
-            self?.finish()
+        self.model.push(PlumaMusicPlaylistEditScreen(context: self.context, mode: .create(tracks: self.tracks), completion: { [weak self] playlist in
+            self?.finish(playlist)
         }))
     }
 
     private func add(to playlist: PlumaMusicPlaylist) {
         self.addDisposable.set((self.model.music.requests.editPlaylist(playlist, add: self.tracks.map(\.id))
         |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-            self?.finish()
+            self?.finish(playlist)
         }, error: { [weak self] _ in
             if let self {
                 self.model.toast(self.model.strings.Pluma_Music_ActionFailed, isDone: false)

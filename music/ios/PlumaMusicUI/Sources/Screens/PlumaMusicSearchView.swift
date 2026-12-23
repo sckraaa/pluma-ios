@@ -11,6 +11,42 @@ private struct PlumaMusicStoredSearches: Codable {
     let queries: [String]
 }
 
+/// What the beginning of a word may mean: whole queries, and the artists and the tracks known by such a name.
+private struct PlumaMusicHints: Equatable {
+    var queries: [String] = []
+    var artists: [PlumaMusicArtist] = []
+    var tracks: [PlumaMusicTrack] = []
+
+    var isEmpty: Bool {
+        return self.queries.isEmpty && self.artists.isEmpty && self.tracks.isEmpty
+    }
+}
+
+/// What was found not long ago, by its key: it is shown at once again.
+private struct PlumaMusicFound<Value> {
+    private static var limit: Int {
+        return 60
+    }
+
+    private static var lifetime: TimeInterval {
+        return 15.0 * 60.0
+    }
+
+    private var values: [String: (value: Value, time: TimeInterval)] = [:]
+
+    subscript(_ key: String) -> Value? {
+        get {
+            return self.values[key].flatMap { CACurrentMediaTime() - $0.time < PlumaMusicFound.lifetime ? $0.value : nil }
+        }
+        set {
+            self.values[key] = newValue.map { ($0, CACurrentMediaTime()) }
+            if self.values.count > PlumaMusicFound.limit, let oldest = self.values.min(by: { $0.value.time < $1.value.time }) {
+                self.values[oldest.key] = nil
+            }
+        }
+    }
+}
+
 /// The search: suggestions and results while the person types, a tab for each kind of what is found, the queries searched
 /// for lately.
 final class PlumaMusicSearchModel: ObservableObject {
@@ -19,7 +55,7 @@ final class PlumaMusicSearchModel: ObservableObject {
 
     @Published private(set) var text = ""
     @Published private(set) var filter: PlumaMusicFilter = .all
-    @Published private(set) var suggestions: [String] = []
+    @Published fileprivate private(set) var hints = PlumaMusicHints()
     /// The results of `query`, by the tab; nil before a query.
     @Published private(set) var results: PlumaMusicList?
     @Published private(set) var recent: [String] = []
@@ -27,6 +63,8 @@ final class PlumaMusicSearchModel: ObservableObject {
     private let context: AccountContext
     private let requests: PlumaMusicRequests
     private var query = ""
+    private var knownHints = PlumaMusicFound<PlumaMusicHints>()
+    private var knownResults = PlumaMusicFound<PlumaMusicList>()
     private let suggestionsDisposable = MetaDisposable()
     private let typingDisposable = MetaDisposable()
     private var recentDisposable: Disposable?
@@ -68,28 +106,59 @@ final class PlumaMusicSearchModel: ObservableObject {
         if query.isEmpty {
             self.suggestionsDisposable.set(nil)
             self.typingDisposable.set(nil)
-            self.suggestions = []
+            self.hints = PlumaMusicHints()
             self.results = nil
             self.query = ""
             self.filter = .all
             return
         }
-        // The suggestions come from what the server knows already; the search asks more of it and waits for a pause.
-        let suggestions: Signal<[String], PlumaMusicError> = .complete()
-        |> delay(0.12, queue: .mainQueue())
-        |> then(self.requests.suggestions(query: query))
-        self.suggestionsDisposable.set((suggestions
-        |> deliverOnMainQueue).startStrict(next: { [weak self] list in
-            self?.suggestions = list.filter { $0.compare(query, options: .caseInsensitive) != .orderedSame }
-        }, error: { [weak self] _ in
-            // The search itself says when the section does not answer.
-            self?.suggestions = []
-        }))
+        // The hints come from what the server knows already; the search asks more of it and waits for a pause.
+        if let hints = self.knownHints[query.lowercased()] {
+            self.suggestionsDisposable.set(nil)
+            self.hints = hints
+        } else {
+            self.loadHints(query)
+        }
         let pause: Signal<Never, NoError> = .complete()
-        |> delay(0.45, queue: .mainQueue())
+        |> delay(0.5, queue: .mainQueue())
         self.typingDisposable.set(pause.startStrict(completed: { [weak self] in
             self?.search(query)
         }))
+    }
+
+    /// The search itself says when the section does not answer: hints that do not come are not there.
+    private func loadHints(_ query: String) {
+        let queries = self.requests.suggestions(query: query)
+        |> `catch` { _ -> Signal<[String], NoError> in
+            return .single([])
+        }
+        let items = self.requests.hints(query: query)
+        |> map(Optional.init)
+        |> `catch` { _ -> Signal<PlumaMusicItems?, NoError> in
+            return .single(nil)
+        }
+        let wait: Signal<PlumaMusicHints, NoError> = .complete()
+        |> delay(0.15, queue: .mainQueue())
+        // A server without the hints answers with the queries alone.
+        self.suggestionsDisposable.set((wait
+        |> then(combineLatest(queries, .single(nil) |> then(items))
+        |> map { queries, items -> PlumaMusicHints in
+            return PlumaMusicHints(queries: queries, artists: items?.artists ?? [], tracks: items?.tracks ?? [])
+        })
+        |> deliverOnMainQueue).startStrict(next: { [weak self] hints in
+            guard let self else {
+                return
+            }
+            self.hints = hints
+            if !hints.artists.isEmpty || !hints.tracks.isEmpty {
+                self.knownHints[query.lowercased()] = hints
+            }
+        }))
+    }
+
+    /// Whether the results are of what is typed now.
+    var isSearching: Bool {
+        return self.results != nil && self.query == PlumaMusicSearchModel.normalized(self.text)
     }
 
     /// The person chose this query: a suggestion, a recent one, the key of the keyboard.
@@ -101,7 +170,6 @@ final class PlumaMusicSearchModel: ObservableObject {
         self.text = text
         self.suggestionsDisposable.set(nil)
         self.typingDisposable.set(nil)
-        self.suggestions = []
         self.remember(query)
         self.search(query)
     }
@@ -128,9 +196,23 @@ final class PlumaMusicSearchModel: ObservableObject {
         let (requests, query, filter) = (self.requests, self.query, self.filter)
         // "All" shows the head of every kind; the tabs show each to its end.
         let limit: Int32 = filter == .all ? 20 : 50
-        return PlumaMusicList(fetch: { offset in
+        let key = "\(PlumaMusicSearchModel.filters.firstIndex(of: filter) ?? 0) \(query.lowercased())"
+        if let known = self.knownResults[key], known.state.value != nil {
+            return known
+        }
+        let list = PlumaMusicList(awaitsPictures: true, fetch: { offset in
             return requests.search(query: query, filter: filter, offset: offset, limit: limit)
         })
+        self.knownResults[key] = list
+        return list
+    }
+
+    /// A hint was taken: what was typed is worth keeping.
+    func keep() {
+        let query = PlumaMusicSearchModel.normalized(self.text)
+        if !query.isEmpty {
+            self.remember(query)
+        }
     }
 
     /// Something found was opened: the query was worth keeping.
@@ -156,56 +238,33 @@ final class PlumaMusicSearchModel: ObservableObject {
     }
 }
 
-struct PlumaMusicSearchView: View {
+/// The field of the search in the header, with the way back.
+struct PlumaMusicSearchField: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     @ObservedObject var search: PlumaMusicSearchModel
-    @ObservedObject var home: PlumaMusicHomeModel
-    @FocusState private var isFocused: Bool
+    let isFocused: FocusState<Bool>.Binding
+    let close: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0.0) {
-            self.field
-            if let results = self.search.results {
-                self.tabs
-                self.suggestions
-                PlumaMusicSearchResults(search: self.search, list: results)
-            } else if !self.search.text.isEmpty {
-                self.suggestions
-            } else if self.isFocused && !self.search.recent.isEmpty {
-                self.recent
-            } else {
-                PlumaMusicCategories(home: self.home)
-            }
-        }
-        .onAppear {
-            self.home.refreshIfNeeded()
-        }
-    }
-
-    private func submit(_ text: String) {
-        self.search.submit(text)
-        self.isFocused = false
-    }
-
-    private var field: some View {
         let theme = self.model.theme
-        return HStack(spacing: 12.0) {
+        HStack(spacing: 12.0) {
             HStack(spacing: 6.0) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16.0)).foregroundColor(theme.secondary).accessibilityHidden(true)
                 TextField(self.model.strings.Pluma_Music_SearchHint, text: Binding(get: { self.search.text }, set: { self.search.setText($0) }))
                 .font(theme.font(17.0))
                 .foregroundColor(theme.primary)
-                .focused(self.$isFocused)
+                .focused(self.isFocused)
                 .disableAutocorrection(true)
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
                 .onSubmit {
-                    self.submit(self.search.text)
+                    self.search.submit(self.search.text)
+                    self.isFocused.wrappedValue = false
                 }
                 if !self.search.text.isEmpty {
                     Button {
                         self.search.setText("")
-                        self.isFocused = true
+                        self.isFocused.wrappedValue = true
                     } label: {
                         Image(systemName: "xmark.circle.fill").font(.system(size: 16.0)).foregroundColor(theme.secondary).frame(width: 30.0, height: 40.0).contentShape(Rectangle())
                     }
@@ -217,19 +276,46 @@ struct PlumaMusicSearchView: View {
             .padding(.trailing, 6.0)
             .frame(height: 40.0)
             .background(theme.fill, in: Capsule())
-            if self.isFocused || !self.search.text.isEmpty {
-                Button(self.model.strings.Common_Cancel) {
-                    self.search.setText("")
-                    self.isFocused = false
+            Button(self.model.strings.Common_Cancel) {
+                PlumaMusicHaptic.tick()
+                self.close()
+            }
+            .font(theme.font(17.0))
+            .foregroundColor(theme.accent)
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+struct PlumaMusicSearchView: View {
+    @EnvironmentObject private var model: PlumaMusicScreenModel
+    @ObservedObject var search: PlumaMusicSearchModel
+    @ObservedObject var home: PlumaMusicHomeModel
+    let isFocused: FocusState<Bool>.Binding
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0.0) {
+            if let results = self.search.results, self.search.isSearching {
+                self.tabs
+                PlumaMusicSearchResults(search: self.search, list: results, hints: self.hints)
+            } else if !self.search.text.isEmpty {
+                self.hints
+            } else {
+                if !self.search.recent.isEmpty {
+                    self.recent
                 }
-                .font(theme.font(17.0))
-                .foregroundColor(theme.accent)
-                .buttonStyle(.plain)
+                PlumaMusicCategories(home: self.home)
             }
         }
-        .padding(.horizontal, PlumaMusicTheme.margin)
-        .padding(.top, 2.0)
-        .animation(.easeInOut(duration: 0.2), value: self.isFocused)
+        .onAppear {
+            self.home.refreshIfNeeded()
+        }
+    }
+
+    private func submit(_ text: String) {
+        PlumaMusicHaptic.tick()
+        self.search.submit(text)
+        self.isFocused.wrappedValue = false
     }
 
     private func title(_ filter: PlumaMusicFilter) -> String {
@@ -255,8 +341,9 @@ struct PlumaMusicSearchView: View {
                 ForEach(Array(PlumaMusicSearchModel.filters.enumerated()), id: \.offset) { _, filter in
                     let isSelected = self.search.filter == filter
                     Button {
+                        PlumaMusicHaptic.tick()
                         self.search.select(filter)
-                        self.isFocused = false
+                        self.isFocused.wrappedValue = false
                     } label: {
                         Text(self.title(filter)).font(theme.font(15.0, .medium)).foregroundColor(isSelected ? theme.onAccent : theme.primary)
                         .padding(.horizontal, 14.0)
@@ -272,6 +359,16 @@ struct PlumaMusicSearchView: View {
         .padding(.top, 12.0)
     }
 
+    /// A name with what was typed in it in the colour of the app.
+    private func marked(_ text: String) -> Text {
+        let theme = self.model.theme
+        let typed = self.search.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty, let range = text.range(of: typed, options: [.caseInsensitive, .diacriticInsensitive]) else {
+            return Text(text).foregroundColor(theme.primary)
+        }
+        return Text(text[..<range.lowerBound]).foregroundColor(theme.primary) + Text(text[range]).foregroundColor(theme.accent) + Text(text[range.upperBound...]).foregroundColor(theme.primary)
+    }
+
     private func queryRow(_ text: String, symbol: String, isLast: Bool) -> some View {
         let theme = self.model.theme
         return Button {
@@ -279,7 +376,7 @@ struct PlumaMusicSearchView: View {
         } label: {
             HStack(spacing: 12.0) {
                 Image(systemName: symbol).font(.system(size: 17.0)).foregroundColor(theme.secondary).frame(width: 24.0).accessibilityHidden(true)
-                Text(text).font(theme.font(17.0)).foregroundColor(theme.primary).lineLimit(1)
+                self.marked(text).font(theme.font(17.0)).lineLimit(1)
                 Spacer(minLength: 8.0)
             }
             .padding(.horizontal, PlumaMusicTheme.margin)
@@ -294,16 +391,64 @@ struct PlumaMusicSearchView: View {
         }
     }
 
-    @ViewBuilder private var suggestions: some View {
-        let list = Array(self.search.suggestions.prefix(5))
-        if self.isFocused && !list.isEmpty {
-            VStack(spacing: 0.0) {
-                ForEach(list, id: \.self) { item in
-                    self.queryRow(item, symbol: "magnifyingglass", isLast: item == list.last)
+    private func hintRow<Cover: View>(_ title: String, _ subtitle: String, isLast: Bool, action: @escaping () -> Void, @ViewBuilder cover: () -> Cover) -> some View {
+        let theme = self.model.theme
+        return Button {
+            PlumaMusicHaptic.tick()
+            self.search.keep()
+            self.isFocused.wrappedValue = false
+            action()
+        } label: {
+            HStack(spacing: 12.0) {
+                cover()
+                VStack(alignment: .leading, spacing: 1.0) {
+                    self.marked(title).font(theme.font(17.0)).lineLimit(1)
+                    Text(subtitle).font(theme.font(15.0)).foregroundColor(theme.secondary).lineLimit(1)
                 }
+                Spacer(minLength: 8.0)
             }
-            .padding(.top, 8.0)
+            .padding(.horizontal, PlumaMusicTheme.margin)
+            .frame(minHeight: theme.height(60.0))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .overlay(alignment: .bottom) {
+            if !isLast {
+                PlumaMusicHairline().padding(.leading, PlumaMusicTheme.margin + 60.0)
+            }
+        }
+    }
+
+    /// A few whole queries, then the artists and the tracks themselves, with their pictures.
+    private var hints: some View {
+        let strings = self.model.strings
+        let hints = self.search.hints
+        let hasItems = !hints.artists.isEmpty || !hints.tracks.isEmpty
+        let queries = Array(hints.queries.prefix(hasItems ? 4 : 8))
+        return VStack(spacing: 0.0) {
+            ForEach(queries, id: \.self) { item in
+                self.queryRow(item, symbol: "magnifyingglass", isLast: item == queries.last)
+            }
+            ForEach(hints.artists, id: \.id) { artist in
+                self.hintRow(artist.name, strings.Pluma_Music_Artist, isLast: hints.tracks.isEmpty && artist.id == hints.artists.last?.id, action: {
+                    self.model.open(.artist(id: artist.id, name: artist.name))
+                }, cover: {
+                    PlumaMusicCover(image: artist.photo, kind: .artist, side: 48.0, radius: PlumaMusicTheme.pictureRadius)
+                })
+            }
+            ForEach(hints.tracks, id: \.id) { track in
+                self.hintRow(track.title, "\(strings.Pluma_Music_Song) · \(track.performer)", isLast: track.id == hints.tracks.last?.id, action: {
+                    self.model.tap(track, in: hints.tracks)
+                }, cover: {
+                    PlumaMusicCover(track: track, side: 48.0, radius: PlumaMusicTheme.pictureRadius)
+                })
+            }
+            if !hasItems {
+                PlumaMusicSkeleton(kind: .rows)
+            }
+        }
+        .padding(.top, 8.0)
     }
 
     private var recent: some View {
@@ -325,17 +470,23 @@ struct PlumaMusicSearchView: View {
     }
 }
 
-private struct PlumaMusicSearchResults: View {
+private struct PlumaMusicSearchResults<Hints: View>: View {
     @EnvironmentObject private var model: PlumaMusicScreenModel
     @ObservedObject var search: PlumaMusicSearchModel
     @ObservedObject var list: PlumaMusicList
+    /// What stays on the screen until the answer is there.
+    let hints: Hints
 
     var body: some View {
-        PlumaMusicLoading(state: self.list.state, retry: { self.list.reload() }) { items in
-            if items.isEmpty {
-                PlumaMusicNotice(symbol: "magnifyingglass", title: self.model.strings.Pluma_Music_NothingFound, text: self.model.strings.Pluma_Music_NothingFoundText)
-            } else {
-                self.content(items)
+        if case .loading = self.list.state, !self.model.isOffline {
+            self.hints
+        } else {
+            PlumaMusicLoading(state: self.list.state, retry: { self.list.reload() }) { items in
+                if items.isEmpty {
+                    PlumaMusicNotice(symbol: "magnifyingglass", title: self.model.strings.Pluma_Music_NothingFound, text: self.model.strings.Pluma_Music_NothingFoundText)
+                } else {
+                    self.content(items)
+                }
             }
         }
     }
@@ -465,7 +616,7 @@ private struct PlumaMusicCategories: View {
                 .padding(.horizontal, PlumaMusicTheme.margin)
             }
         } else {
-            PlumaMusicLoading(state: self.home.state, retry: { self.home.refresh() }) { _ in
+            PlumaMusicLoading(state: self.home.state, skeleton: .grid, retry: { self.home.refresh() }) { _ in
                 EmptyView()
             }
         }

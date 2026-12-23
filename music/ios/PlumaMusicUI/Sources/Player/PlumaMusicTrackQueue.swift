@@ -48,6 +48,7 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
     let id: SharedMediaPlaylistId
     var currentItemDisappeared: (() -> Void)?
 
+    private let accountId: AccountRecordId
     private let accountPeerId: EnginePeer.Id
     private let engine: TelegramEngine
     private let requests: PlumaMusicRequests
@@ -63,6 +64,7 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
     private let nextDisposable = MetaDisposable()
     private let nextFetchDisposable = MetaDisposable()
     private var replacedDisposable: Disposable?
+    private var clipDisposable: Disposable?
 
     /// The rest of the list the queue was made of, while it is being read.
     let extensionDisposable = MetaDisposable()
@@ -106,6 +108,7 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
         assert(Queue.mainQueue().isCurrent())
         self.id = PlumaMusicTrackQueueId(accountPeerId: context.account.peerId, isPreview: isPreview)
         self.isPreview = isPreview
+        self.accountId = context.account.id
         self.accountPeerId = context.account.peerId
         self.engine = context.engine
         self.requests = requests
@@ -115,11 +118,20 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
         |> deliverOnMainQueue).startStrict(next: { [weak self] trackId in
             self?.fileReplaced(trackId: trackId)
         })
+        if !isPreview {
+            self.clipDisposable = (PlumaMusicClipPlayback.shared.changed
+            |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+                self?.updateMessages()
+                self?.updateState()
+            })
+            PlumaMusicClipPlayback.shared.moved(to: queue.current.track.id, accountId: context.account.id)
+        }
         self.updateMessages()
         self.load(failure: .stop)
     }
 
     deinit {
+        self.clipDisposable?.dispose()
         self.extensionDisposable.dispose()
         self.alikeDisposable.dispose()
         self.loadDisposable.dispose()
@@ -136,6 +148,11 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
 
     var looping: MusicPlaybackSettingsLooping {
         return self.queue.looping
+    }
+
+    /// All the tracks as they play, and the place of the current one.
+    var playOrder: (entries: [PlumaMusicQueue.Entry], index: Int) {
+        return self.queue.playOrder
     }
 
     func setOrder(_ order: MusicPlaybackSettingsOrder) {
@@ -253,6 +270,7 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
     private func moved(failure: Failure) {
         self.playedToEnd = false
         self.reloadCount = 0
+        PlumaMusicClipPlayback.shared.moved(to: self.queue.current.track.id, accountId: self.accountId)
         self.load(failure: failure)
     }
 
@@ -333,7 +351,7 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
     /// Reads the next track's file once the current one is whole. The app's player does it itself in the regular order, for
     /// its `previousItem` (SharedMediaPlayer.updatePrefetchItems).
     private func fetchNext() {
-        guard self.queue.order != .regular, let current = self.files[self.queue.current.track.id], let next = self.queue.next, let nextFile = self.files[next.track.id] else {
+        guard self.queue.order != .regular, let current = self.clip(self.queue.current) ?? self.files[self.queue.current.track.id], let next = self.queue.next, let nextFile = self.files[next.track.id] else {
             self.nextFetchDisposable.set(nil)
             return
         }
@@ -404,10 +422,18 @@ final class PlumaMusicTrackQueue: SharedMediaPlaylist {
         return EngineMessage.Id(peerId: self.accountPeerId, namespace: Namespaces.Message.Local, id: entry.messageId)
     }
 
+    /// The clip the person watches instead of the sound of the current track.
+    private func clip(_ entry: PlumaMusicQueue.Entry) -> TelegramMediaFile? {
+        guard !self.isPreview, entry == self.queue.current else {
+            return nil
+        }
+        return PlumaMusicClipPlayback.shared.file(of: entry.track.id, accountId: self.accountId)
+    }
+
     /// A message around the track, as upstream has one for a profile's music (PeerMessagesPlaylistLocation.savedMusic).
     /// Without the document yet it is only to be shown.
     private func message(_ entry: PlumaMusicQueue.Entry) -> EngineRawMessage {
-        let file = self.files[entry.track.id] ?? entry.track.placeholderFile
+        let file = self.clip(entry) ?? self.files[entry.track.id] ?? entry.track.placeholderFile
         return EngineRawMessage(stableId: UInt32(entry.messageId), stableVersion: 0, id: self.messageId(entry), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 0, flags: [], tags: [.music], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: "", attributes: [], media: [file], peers: EngineSimpleDictionary(), associatedMessages: EngineSimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
     }
 }
