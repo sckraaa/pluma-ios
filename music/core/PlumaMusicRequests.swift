@@ -233,7 +233,7 @@ public enum PlumaMusicError: Equatable {
             self = .preparing
         case "MUSIC_TRACK_UNAVAILABLE":
             self = .trackUnavailable
-        case "MUSIC_TRACK_INVALID", "MUSIC_ALBUM_INVALID", "MUSIC_ARTIST_INVALID", "MUSIC_PLAYLIST_INVALID":
+        case "MUSIC_TRACK_INVALID", "MUSIC_ALBUM_INVALID", "MUSIC_ARTIST_INVALID", "MUSIC_PLAYLIST_INVALID", "MUSIC_SIGN_IN_INVALID":
             self = .notFound
         case "TITLE_INVALID":
             self = .titleInvalid
@@ -257,6 +257,33 @@ public enum PlumaMusicError: Equatable {
 
 /// A list on its way from another service (task 157 of the server repository). The server moves it, so it goes on without
 /// the app.
+/// A sign-in to another music service: begun, then the server reads the library, then its lists are transfers.
+public struct PlumaMusicSignIn: Equatable {
+    /// Why the library did not come, or came in part.
+    public enum Failure: String {
+        case empty = "EMPTY"
+        case refused = "REFUSED"
+        case limited = "LIMITED"
+        case partial = "PARTIAL"
+        case tooMuch = "TOO_MUCH"
+        case failed = "FAILED"
+    }
+
+    public let id: String
+    public let isDone: Bool
+    /// Of a done one; nil when everything came.
+    public let failure: Failure?
+
+    init(apiSignIn: Api.PlumaMusicSignIn) {
+        switch apiSignIn {
+        case let .plumaMusicSignIn(data):
+            self.id = data.id
+            self.isDone = (data.flags & (1 << 1)) != 0
+            self.failure = data.error.map { Failure(rawValue: $0) ?? .failed }
+        }
+    }
+}
+
 public struct PlumaMusicTransfer: Equatable {
     public let id: Int64
     public let title: String
@@ -652,6 +679,32 @@ public final class PlumaMusicRequests {
         |> map { list in
             return list.map(PlumaMusicTransfer.init(apiTransfer:))
         }
+    }
+
+    /// The services the server has a sign-in to, "youtube" and "spotify".
+    public func signInServices() -> Signal<[String], PlumaMusicError> {
+        return self.network.request(Api.functions.plumaMusic.getSignInServices())
+        |> mapError(PlumaMusicError.init)
+    }
+
+    /// Begins a sign-in; its page opens in the browser of the system by the id.
+    public func startSignIn(service: String) -> Signal<PlumaMusicSignIn, PlumaMusicError> {
+        return self.signIn(Api.functions.plumaMusic.startSignIn(service: service))
+    }
+
+    /// Lets the server read the library, by the ticket the browser came back with.
+    public func finishSignIn(id: String, ticket: String) -> Signal<PlumaMusicSignIn, PlumaMusicError> {
+        return self.signIn(Api.functions.plumaMusic.finishSignIn(id: id, ticket: ticket))
+    }
+
+    public func signIn(id: String) -> Signal<PlumaMusicSignIn, PlumaMusicError> {
+        return self.signIn(Api.functions.plumaMusic.getSignIn(id: id))
+    }
+
+    private func signIn(_ request: (FunctionDescription, Buffer, DeserializeFunctionResponse<Api.PlumaMusicSignIn>)) -> Signal<PlumaMusicSignIn, PlumaMusicError> {
+        return self.network.request(request)
+        |> mapError(PlumaMusicError.init)
+        |> map(PlumaMusicSignIn.init(apiSignIn:))
     }
 
     /// The tracks of a list the catalog does not have, "Artist — Title".
