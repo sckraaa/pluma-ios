@@ -3446,6 +3446,90 @@
     },
     {
       "keys": {
+        "android": "PlumaMusicTransferAppleMusic",
+        "ios": "Pluma.Music.TransferAppleMusic",
+        "macos": "Pluma.Music.TransferAppleMusic",
+        "tdesktop": "lng_pluma_music_transfer_apple_music",
+        "webk": "Pluma.Music.TransferAppleMusic"
+      },
+      "text": {
+        "en": "Take from Apple Music",
+        "ar": "النقل من Apple Music",
+        "de": "Aus Apple Music übernehmen",
+        "es": "Traer de Apple Music",
+        "it": "Prendi da Apple Music",
+        "ko": "Apple Music에서 가져오기",
+        "nl": "Overnemen uit Apple Music",
+        "pt-br": "Trazer do Apple Music",
+        "ru": "Взять из Apple Music",
+        "uk": "Взяти з Apple Music"
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferAppleMusicText",
+        "ios": "Pluma.Music.TransferAppleMusicText",
+        "macos": "Pluma.Music.TransferAppleMusicText",
+        "tdesktop": "lng_pluma_music_transfer_apple_music_text",
+        "webk": "Pluma.Music.TransferAppleMusicText"
+      },
+      "text": {
+        "en": "The songs you added to your Apple Music library go to Liked, the newest first. The iPhone will ask for permission.",
+        "ar": "تنتقل الأغاني التي أضفتها إلى مكتبة Apple Music إلى المفضلة، الأحدث أولًا. سيطلب iPhone الإذن.",
+        "de": "Die Titel, die du deiner Apple-Music-Mediathek hinzugefügt hast, kommen zu den gelikten, die neuesten zuerst. Das iPhone fragt nach der Erlaubnis.",
+        "es": "Las canciones que añadiste a tu biblioteca de Apple Music pasan a las que te gustan, primero las más recientes. El iPhone pedirá permiso.",
+        "it": "I brani che hai aggiunto alla libreria di Apple Music passano tra i preferiti, prima i più recenti. L’iPhone chiederà il permesso.",
+        "ko": "Apple Music 보관함에 추가한 곡이 좋아요 표시한 곡으로 옮겨지며, 최근에 추가한 곡이 먼저 나옵니다. iPhone에서 권한을 요청합니다.",
+        "nl": "De nummers die je aan je Apple Music-bibliotheek hebt toegevoegd, gaan naar je favorieten, de nieuwste eerst. De iPhone vraagt om toestemming.",
+        "pt-br": "As músicas que você adicionou à biblioteca do Apple Music vão para as curtidas, as mais recentes primeiro. O iPhone pedirá permissão.",
+        "ru": "Песни, которые вы добавили в медиатеку Apple Music, попадут в понравившиеся, новые — сверху. iPhone спросит разрешение.",
+        "uk": "Пісні, які ви додали до медіатеки Apple Music, потраплять до вподобаних, нові — зверху. iPhone запитає дозвіл."
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferAppleMusicDenied",
+        "ios": "Pluma.Music.TransferAppleMusicDenied",
+        "macos": "Pluma.Music.TransferAppleMusicDenied",
+        "tdesktop": "lng_pluma_music_transfer_apple_music_denied",
+        "webk": "Pluma.Music.TransferAppleMusicDenied"
+      },
+      "text": {
+        "en": "Allow access to Apple Music in the iPhone’s Settings.",
+        "ar": "اسمح بالوصول إلى Apple Music من إعدادات iPhone.",
+        "de": "Erlaube den Zugriff auf Apple Music in den Einstellungen des iPhones.",
+        "es": "Permite el acceso a Apple Music en los ajustes del iPhone.",
+        "it": "Consenti l’accesso ad Apple Music nelle impostazioni dell’iPhone.",
+        "ko": "iPhone 설정에서 Apple Music 접근을 허용하세요.",
+        "nl": "Geef toegang tot Apple Music in de instellingen van de iPhone.",
+        "pt-br": "Permita o acesso ao Apple Music nos ajustes do iPhone.",
+        "ru": "Разрешите доступ к Apple Music в настройках iPhone.",
+        "uk": "Дозвольте доступ до Apple Music у налаштуваннях iPhone."
+      }
+    },
+    {
+      "keys": {
+        "android": "PlumaMusicTransferAppleMusicEmpty",
+        "ios": "Pluma.Music.TransferAppleMusicEmpty",
+        "macos": "Pluma.Music.TransferAppleMusicEmpty",
+        "tdesktop": "lng_pluma_music_transfer_apple_music_empty",
+        "webk": "Pluma.Music.TransferAppleMusicEmpty"
+      },
+      "text": {
+        "en": "There are no songs in the Apple Music library on this iPhone.",
+        "ar": "لا توجد أغانٍ في مكتبة Apple Music على هذا الـ iPhone.",
+        "de": "In der Apple-Music-Mediathek auf diesem iPhone sind keine Titel.",
+        "es": "No hay canciones en la biblioteca de Apple Music de este iPhone.",
+        "it": "Non ci sono brani nella libreria di Apple Music su questo iPhone.",
+        "ko": "이 iPhone의 Apple Music 보관함에 곡이 없습니다.",
+        "nl": "Er staan geen nummers in de Apple Music-bibliotheek op deze iPhone.",
+        "pt-br": "Não há músicas na biblioteca do Apple Music neste iPhone.",
+        "ru": "В медиатеке Apple Music на этом iPhone нет песен.",
+        "uk": "У медіатеці Apple Music на цьому iPhone немає пісень."
+      }
+    },
+    {
+      "keys": {
         "android": "PlumaMusicTransferFile",
         "ios": "Pluma.Music.TransferFile",
         "macos": "Pluma.Music.TransferFile",

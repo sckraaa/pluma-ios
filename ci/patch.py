@@ -963,6 +963,33 @@ STRINGS_TME = re.compile(r"(?<![0-9A-Za-z_.])t\.me(?![0-9A-Za-z_])")
 # English one (en.lproj) is the text of the Info.plist.
 LOCATION_ANCHOR = "    <key>NSLocationWhenInUseUsageDescription</key>\n"
 LOCATION_KEY = "NSLocationAlwaysAndWhenInUseUsageDescription"
+# Why the app asks for the library of Apple Music: the Music section takes the
+# songs a person added there (PlumaMusicDeviceLibrary.swift). The system ends
+# an app that asks without a purpose.
+LIBRARY_ANCHOR = "    <key>NSCameraUsageDescription</key>\n"
+LIBRARY_KEY = "NSAppleMusicUsageDescription"
+LIBRARY_STRINGS_ANCHOR = '"NSCameraUsageDescription" = "'
+LIBRARY_PURPOSE = {
+    "ar": "لنقل الأغاني من مكتبة Apple Music إلى قسم الموسيقى في هذا التطبيق.",
+    "be": "Каб перанесці песні з вашай медыятэкі Apple Music у раздзел «Музыка» гэтай праграмы.",
+    "ca": "Per passar les cançons de la teva biblioteca d’Apple Music a la secció Música d’aquesta aplicació.",
+    "de": "Damit du die Titel deiner Apple-Music-Mediathek in den Bereich „Musik“ dieser App übernehmen kannst.",
+    "en": "We need this so that you can move the songs of your Apple Music library to the Music section of this app.",
+    "es": "Para que puedas pasar las canciones de tu biblioteca de Apple Music a la sección Música de esta aplicación.",
+    "fa": "برای انتقال آهنگ‌های کتابخانهٔ Apple Music شما به بخش موسیقی این برنامه.",
+    "fr": "Pour que vous puissiez transférer les morceaux de votre bibliothèque Apple Music dans la section Musique de cette app.",
+    "id": "Agar Anda dapat memindahkan lagu dari perpustakaan Apple Music ke bagian Musik di aplikasi ini.",
+    "it": "Per poter spostare i brani della tua libreria di Apple Music nella sezione Musica di questa app.",
+    "ko": "Apple Music 보관함의 곡을 이 앱의 음악 섹션으로 옮기기 위해 필요합니다.",
+    "ms": "Supaya anda boleh memindahkan lagu daripada pustaka Apple Music ke bahagian Muzik dalam aplikasi ini.",
+    "nl": "Zodat je de nummers uit je Apple Music-bibliotheek kunt overnemen in het onderdeel Muziek van deze app.",
+    "pl": "Aby można było przenieść utwory z biblioteki Apple Music do sekcji Muzyka w tej aplikacji.",
+    "pt": "Para que você possa levar as músicas da sua biblioteca do Apple Music para a seção Música deste app.",
+    "ru": "Это необходимо, чтобы вы могли перенести песни из медиатеки Apple Music в раздел «Музыка» этого приложения.",
+    "tr": "Apple Music arşivinizdeki şarkıları bu uygulamanın Müzik bölümüne taşıyabilmeniz için gerekli.",
+    "uk": "Це потрібно, щоб ви могли перенести пісні з медіатеки Apple Music до розділу «Музика» цього застосунку.",
+    "uz": "Apple Music kutubxonangizdagi qo‘shiqlarni ushbu ilovaning Musiqa bo‘limiga ko‘chirishingiz uchun kerak.",
+}
 # ITMS-91198: no Apple font in the bundle (from 1 October 2027 such uploads are
 # refused). SF Camera, in TelegramUI's resources and registered by the
 # Info.plist, is the face of the camera's controls. Without it the camera
@@ -4508,11 +4535,17 @@ def siri_vocabulary(phrases, name):
 
 def patch_store(tree, c):
     """What App Store Connect warns about on upload: the purpose of
-    background location, no Apple font in the bundle, and Siri phrases for
+    background location, that of the Apple Music library, no Apple font in the bundle, and Siri phrases for
     every intent in every language."""
     purpose = infoplist_value(tree, INFOPLIST_STRINGS.format("en"), LOCATION_KEY)
     tree.replace(APP_BUILD, LOCATION_ANCHOR,
                  f"    <key>{LOCATION_KEY}</key>\n    <string>{xml_text(purpose)}</string>\n" + LOCATION_ANCHOR)
+
+    tree.replace(APP_BUILD, LIBRARY_ANCHOR,
+                 f"    <key>{LIBRARY_KEY}</key>\n    <string>{xml_text(LIBRARY_PURPOSE['en'])}</string>\n" + LIBRARY_ANCHOR)
+    for lang, text in LIBRARY_PURPOSE.items():
+        tree.replace(INFOPLIST_STRINGS.format(lang), LIBRARY_STRINGS_ANCHOR,
+                     f'"{LIBRARY_KEY}" = "{text}";\n' + LIBRARY_STRINGS_ANCHOR)
 
     for fallback in CAMERA_FONT_FALLBACKS:
         tree.expect(FONT, fallback)
@@ -4532,6 +4565,12 @@ def verify_store(tree, c):
     build = tree.read(APP_BUILD)
     if f"<key>{LOCATION_KEY}</key>" not in build:
         raise PatchError(f"{APP_BUILD}: no purpose of background location ({LOCATION_KEY})")
+    if f"<key>{LIBRARY_KEY}</key>" not in build:
+        raise PatchError(f"{APP_BUILD}: no purpose of the Apple Music library ({LIBRARY_KEY})")
+    for lang in INFOPLIST_NAMES:
+        rel = INFOPLIST_STRINGS.format(lang)
+        if f'"{LIBRARY_KEY}" = "' not in tree.read(rel):
+            raise PatchError(f"{rel}: no purpose of the Apple Music library ({LIBRARY_KEY})")
     if "AremacFS" in build or any(tree.sha256(rel) for rel in CAMERA_FONTS):
         raise PatchError(f"{APP_BUILD}: the bundle still carries SF Camera, an Apple font")
     assets = tree.read(CAMERA_ASSETS)

@@ -127,7 +127,8 @@ private final class PlumaMusicTransfers: ObservableObject {
     }
 }
 
-/// Moving playlists and liked tracks here: by a link, or by a file.
+/// Moving playlists and liked tracks here: by a link, from the library of
+/// Apple Music on the iPhone, or by a file.
 struct PlumaMusicTransferView: View {
     /// The most the server reads of a file.
     private static let maxFile = 32 * 1024 * 1024
@@ -141,6 +142,7 @@ struct PlumaMusicTransferView: View {
     @StateObject private var transfers: PlumaMusicTransfers
     @State private var link = ""
     @State private var isChoosingFile = false
+    @State private var isReadingLibrary = false
     @State private var missing: Missing?
     @FocusState private var isLinkFocused: Bool
 
@@ -151,6 +153,7 @@ struct PlumaMusicTransferView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0.0) {
             self.byLink
+            self.fromAppleMusic
             self.byFile
             if !self.transfers.list.isEmpty {
                 self.lists
@@ -216,19 +219,21 @@ struct PlumaMusicTransferView: View {
         .padding(.horizontal, PlumaMusicTheme.margin)
     }
 
-    private var byFile: some View {
+    private func way(_ title: String, icon: String, text: String, isBusy: Bool = false, action: @escaping () -> Void) -> some View {
         let theme = self.model.theme
-        let strings = self.model.strings
         return VStack(alignment: .leading, spacing: 4.0) {
             Button {
                 PlumaMusicHaptic.tick()
                 self.model.endEditing()
-                self.isChoosingFile = true
+                action()
             } label: {
                 HStack(spacing: 12.0) {
-                    Image(systemName: "doc.text").font(.system(size: 20.0)).frame(width: 30.0)
-                    Text(strings.Pluma_Music_TransferFile).font(theme.font(17.0))
+                    Image(systemName: icon).font(.system(size: 20.0)).frame(width: 30.0)
+                    Text(title).font(theme.font(17.0))
                     Spacer(minLength: 8.0)
+                    if isBusy {
+                        ProgressView().tint(theme.accent)
+                    }
                 }
                 .foregroundColor(theme.accent)
                 .padding(.horizontal, PlumaMusicTheme.margin)
@@ -236,10 +241,24 @@ struct PlumaMusicTransferView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(self.transfers.isSending)
-            self.note(strings.Pluma_Music_TransferFileText)
+            .disabled(self.transfers.isSending || self.isReadingLibrary)
+            self.note(text)
         }
         .padding(.top, 14.0)
+    }
+
+    private var fromAppleMusic: some View {
+        let strings = self.model.strings
+        return self.way(strings.Pluma_Music_TransferAppleMusic, icon: "plus.circle", text: strings.Pluma_Music_TransferAppleMusicText, isBusy: self.isReadingLibrary) {
+            self.sendLibrary()
+        }
+    }
+
+    private var byFile: some View {
+        let strings = self.model.strings
+        return self.way(strings.Pluma_Music_TransferFile, icon: "doc.text", text: strings.Pluma_Music_TransferFileText) {
+            self.isChoosingFile = true
+        }
     }
 
     private var lists: some View {
@@ -351,6 +370,30 @@ struct PlumaMusicTransferView: View {
             PlumaMusicHaptic.success()
             self.link = ""
         }, failed: self.failed)
+    }
+
+    private func sendLibrary() {
+        self.isReadingLibrary = true
+        PlumaMusicDeviceLibrary.songs { data, failure in
+            self.isReadingLibrary = false
+            let strings = self.model.strings
+            switch failure {
+            case .refused:
+                self.model.toast(strings.Pluma_Music_TransferAppleMusicDenied, isDone: false)
+            case .denied:
+                self.model.context.sharedContext.applicationBindings.openSettings()
+            case .empty:
+                self.model.toast(strings.Pluma_Music_TransferAppleMusicEmpty, isDone: false)
+            case nil:
+                guard let data, data.count <= PlumaMusicTransferView.maxFile else {
+                    self.failed(.transferFileInvalid)
+                    return
+                }
+                self.transfers.start(file: data, name: PlumaMusicSongTable.name, done: {
+                    PlumaMusicHaptic.success()
+                }, failed: self.failed)
+            }
+        }
     }
 
     private func send(file url: URL) {

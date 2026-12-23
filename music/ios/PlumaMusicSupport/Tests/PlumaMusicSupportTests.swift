@@ -340,4 +340,24 @@ final class PlumaMusicPositionTests: XCTestCase {
         XCTAssertEqual(text(1536 * megabyte), "1.5 GB")
         XCTAssertEqual(text(20 * 1024 * megabyte), "20 GB")
     }
+
+    func testSongTable() {
+        func song(_ title: String, _ artist: String, _ seconds: Double, _ added: Double) -> PlumaMusicSongTable.Song {
+            return PlumaMusicSongTable.Song(title: title, artist: artist, seconds: seconds, added: Date(timeIntervalSince1970: added))
+        }
+        let data = PlumaMusicSongTable.data([
+            song("Old", "Band", 61.5, 1.0),
+            song("Say \"Hi\", again", "A, B", 0.0, 3.0),
+            song(" ", "Nobody", 10.0, 4.0),
+            song("Same day", "Band", .nan, 1.0),
+        ])
+        XCTAssertEqual(data.flatMap { String(data: $0, encoding: .utf8) }, """
+        Track name,Artist name,Duration (ms),Type
+        "Say ""Hi"", again","A, B",0,Favorite
+        "Old","Band",61500,Favorite
+        "Same day","Band",0,Favorite
+
+        """)
+        XCTAssertNil(PlumaMusicSongTable.data([]))
+    }
 }
