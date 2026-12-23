@@ -317,6 +317,23 @@ private struct PlumaMusicRoot: View {
     }
 }
 
+/// The sign of the library: records on a shelf, the last one leans on the others.
+private struct PlumaMusicShelfSign: Shape {
+    func path(in rect: CGRect) -> Path {
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            return CGPoint(x: rect.minX + rect.width * x, y: rect.minY + rect.height * y)
+        }
+        var path = Path()
+        path.move(to: point(0.2, 0.17))
+        path.addLine(to: point(0.2, 0.83))
+        path.move(to: point(0.41, 0.17))
+        path.addLine(to: point(0.41, 0.83))
+        path.move(to: point(0.61, 0.2))
+        path.addLine(to: point(0.84, 0.81))
+        return path
+    }
+}
+
 /// The bar at the side of the screen, in the middle of it: the pages in a capsule and the search under it. A finger that
 /// goes along it changes the pages as it goes; the search opens when it is let go there.
 private struct PlumaMusicSideBar: View {
@@ -388,8 +405,8 @@ private struct PlumaMusicSideBar: View {
         }
     }
 
-    private func symbol(_ name: String, share: CGFloat) -> some View {
-        Image(systemName: name).font(.system(size: 18.0, weight: .semibold))
+    private func sign<Content: View>(_ content: Content, share: CGFloat) -> some View {
+        content
         .foregroundColor(share > 0.5 ? self.model.theme.accent : self.model.theme.primary)
         .frame(width: PlumaMusicSideBar.cell, height: PlumaMusicSideBar.cell)
     }
@@ -398,8 +415,8 @@ private struct PlumaMusicSideBar: View {
         let progress = self.pager.progress
         let middle = 1.0 - abs(progress - 0.5) * 2.0
         return VStack(spacing: PlumaMusicSideBar.inside) {
-            self.symbol("house.fill", share: 1.0 - progress)
-            self.symbol("music.note.list", share: progress)
+            self.sign(Image(systemName: "house.fill").font(.system(size: 18.0, weight: .semibold)), share: 1.0 - progress)
+            self.sign(PlumaMusicShelfSign().stroke(style: StrokeStyle(lineWidth: 2.0, lineCap: .round)).frame(width: 24.0, height: 24.0), share: progress)
         }
         .background(alignment: .top) {
             // The mark stretches on its way from one page to the other.
