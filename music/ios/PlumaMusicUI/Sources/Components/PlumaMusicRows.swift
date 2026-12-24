@@ -110,6 +110,9 @@ struct PlumaMusicShelf<Content: View>: View {
             LazyHStack(alignment: .top, spacing: self.spacing, content: self.content)
             .padding(.horizontal, PlumaMusicTheme.margin)
         }
+        // The page takes height from its shelves when a lazy one turns out higher than it was thought to be: the last
+        // row of a chart was cut.
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
