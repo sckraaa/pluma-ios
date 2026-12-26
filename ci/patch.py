@@ -13861,12 +13861,12 @@ def verify_mention_all(tree):
 # stays failed. Telegram's round videos hardly reach 10 MB, ours do at their
 # bitrate (video quality, above). macOS uploads with the same code (patch_core).
 MULTIPART_UPLOAD = "submodules/TelegramCore/Sources/Network/MultipartUpload.swift"
-UPLOAD_RESTART_OLD = src(" " * 12, """
+UPLOAD_RESTART_OLD = src(" " * 8, """
     self.bigTotalParts = nil
     self.bigParts = true
     self.committedOffset = 0
 }
-""").replace("            }\n", "        }\n")
+""")
 UPLOAD_RESTART = UPLOAD_RESTART_OLD.replace("            self.committedOffset = 0\n", src(" " * 12, """
     self.committedOffset = 0
     // pluma: the file starts again, its small parts do not count.
