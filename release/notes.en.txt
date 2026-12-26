@@ -1,1 +1,1 @@
-The Music section: rows of the charts on the home screen are no longer cut at the bottom. Everything recent is here too: moving your Apple Music and YouTube Music library with one tap, and downloading all the tracks you like to listen offline.
+A round video can now be longer than a minute. Long ones are sent the first time again: one over about 40 seconds could stay unsent. The comments of an album show all of its photos and videos, not just the first.

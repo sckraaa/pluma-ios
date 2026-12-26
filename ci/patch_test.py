@@ -3121,6 +3121,21 @@ class UpstreamTest(unittest.TestCase):
         queries = tree.read(patch.INPUT_QUERIES)
         self.assertEqual(queries.count("plumaMentionAllRow("), 2)
 
+    def test_upload_restart(self):
+        # On the pinned upstream: a round video past 10 MB starts its upload
+        # again without the bytes of its small parts.
+        tree, c = self.run_patch()
+        text = tree.read(patch.MULTIPART_UPLOAD)
+        restart = ("            self.committedOffset = 0\n"
+                   "            // pluma: the file starts again, its small parts do not count.\n"
+                   "            self.state.effectiveSize = 0\n        }\n")
+        self.assertEqual(text.count(restart), 1)
+        self.assertLess(text.index("    func checkState() {"), text.index(restart))
+        self.assertLess(text.index(restart), text.index("self.state.finalize()"))
+        tree.write(patch.MULTIPART_UPLOAD, text.replace("            self.state.effectiveSize = 0\n", ""))
+        with self.assertRaises(patch.PatchError):
+            patch.verify(tree, c)
+
     def test_mention_all_check(self):
         for rel, old, new in (
             (patch.BANNED_RIGHTS_API, "        effectiveFlags.insert(.mentionAllKnown)\n", ""),
