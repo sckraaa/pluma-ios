@@ -1807,6 +1807,7 @@ def patch_core(tree, c):
     patch_cdn_downloads(tree, c)
     patch_edges(tree, c)
     patch_mention_all(tree)
+    patch_upload_restart(tree)
     patch_music_core(tree)
 
 
@@ -1889,6 +1890,8 @@ def patch(tree, c):
     patch_cdn_downloads(tree, c)
     patch_edges(tree, c)
     patch_mention_all(tree)
+    patch_round_video_length(tree)
+    patch_upload_restart(tree)
     patch_music(tree)
     patch_music_core(tree)
     patch_music_app(tree, c)
@@ -5358,6 +5361,8 @@ def verify(tree, c):
     verify_edges(tree, c)
     verify_paths(tree, c)
     verify_mention_all(tree)
+    verify_upload_restart(tree)
+    verify_round_video_length(tree)
     verify_music(tree)
     verify_music_core(tree)
     verify_music_app(tree, c)
@@ -13846,6 +13851,70 @@ def verify_mention_all(tree):
         if found != count:
             raise PatchError(f"{rel}: {found} occurrences of {s!r}, expected {count}; "
                              "\"@all\" relies on what upstream changed")
+
+
+# --- uploads of a video still being recorded ------------------------------------
+# A round video goes up while it is recorded, in parts of 128 KB; upstream
+# starts it again in parts of 512 KB once it is past 10 MB (checkState), but
+# keeps counting the bytes of the small parts, and the message names more parts
+# than the file has. The server refuses it (FILE_PARTS_INVALID) and the message
+# stays failed. Telegram's round videos hardly reach 10 MB, ours do at their
+# bitrate (video quality, above). macOS uploads with the same code (patch_core).
+MULTIPART_UPLOAD = "submodules/TelegramCore/Sources/Network/MultipartUpload.swift"
+UPLOAD_RESTART_OLD = src(" " * 8, """
+    self.bigTotalParts = nil
+    self.bigParts = true
+    self.committedOffset = 0
+}
+""")
+UPLOAD_RESTART = UPLOAD_RESTART_OLD.replace("            self.committedOffset = 0\n", src(" " * 12, """
+    self.committedOffset = 0
+    // pluma: the file starts again, its small parts do not count.
+    self.state.effectiveSize = 0
+"""))
+UPSTREAM_PATHS += (MULTIPART_UPLOAD,)
+
+
+# --- round videos longer than a minute --------------------------------------------
+# Owner, 2026-12-26 (task 169): a round video is not cut at 60 seconds. It is
+# recorded up to 100 minutes, as a voice message of Telegram Desktop
+# (history_view_voice_record_bar.cpp, kAudioVoiceMaxLength); the ring fills
+# once a minute, and recording goes on after a pause at any length.
+VIDEO_MESSAGE_CAMERA = ("submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/"
+                        "VideoMessageCameraScreen.swift")
+ROUND_VIDEO_LENGTH_EDITS = (
+    (VIDEO_MESSAGE_CAMERA, "                            if duration > 59.5 {\n",
+     "                            // pluma: no limit of a minute, the voice messages' of Desktop.\n"
+     "                            if duration > 6000.0 {\n"),
+    (VIDEO_MESSAGE_CAMERA, "                if component.totalDuration < 59.0 {\n",
+     "                if component.totalDuration < 5999.0 {\n"),
+    (VIDEO_MESSAGE_CAMERA, "            self.progressView.value = CGFloat(self.cameraState.duration / 60.0)\n",
+     "            // pluma: once a minute.\n"
+     "            self.progressView.value = CGFloat(self.cameraState.duration.truncatingRemainder(dividingBy: 60.0) / 60.0)\n"),
+)
+UPSTREAM_PATHS += (VIDEO_MESSAGE_CAMERA,)
+
+
+def patch_round_video_length(tree):
+    for rel, old, new in ROUND_VIDEO_LENGTH_EDITS:
+        tree.replace(rel, old, new)
+
+
+def verify_round_video_length(tree):
+    for rel, old, new in ROUND_VIDEO_LENGTH_EDITS:
+        text = tree.read(rel)
+        if text.count(new) != 1 or old in text:
+            raise PatchError(f"{rel}: a round video still ends at a minute ({old.strip()!r})")
+
+
+def patch_upload_restart(tree):
+    tree.replace(MULTIPART_UPLOAD, UPLOAD_RESTART_OLD, UPLOAD_RESTART)
+
+
+def verify_upload_restart(tree):
+    text = tree.read(MULTIPART_UPLOAD)
+    if text.count(UPLOAD_RESTART) != 1 or UPLOAD_RESTART_OLD in text:
+        raise PatchError(f"{MULTIPART_UPLOAD}: an upload started again still counts its small parts")
 
 
 # --- Music ---------------------------------------------------------------------
