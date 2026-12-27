@@ -1,1 +1,1 @@
-A round video can now be longer than a minute. Long ones are sent the first time again: one over about 40 seconds could stay unsent. The comments of an album show all of its photos and videos, not just the first.
+A round video being recorded now has a living contour: soft waves that answer your voice.
