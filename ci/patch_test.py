@@ -3136,6 +3136,21 @@ class UpstreamTest(unittest.TestCase):
         with self.assertRaises(patch.PatchError):
             patch.verify(tree, c)
 
+    def test_living_contour(self):
+        # On the pinned upstream: no limit of a minute, the contour under the
+        # circle shows the voice, which both cameras measure.
+        tree, c = self.run_patch()
+        screen = tree.read(patch.VIDEO_MESSAGE_CAMERA)
+        self.assertNotIn("59.5", screen)
+        self.assertNotIn("progressView.value", screen)
+        self.assertIn("self.progressView.isRecording = self.cameraState.recording != .none\n", screen)
+        self.assertEqual(tree.read(patch.CAMERA_LEGACY_OUTPUT).count("CameraVoiceLevel.measure(sampleBuffer)"), 1)
+        self.assertEqual(tree.read(patch.CAMERA_NEO).count("CameraVoiceLevel.measure(sampleBuffer)"), 1)
+        contour = tree.read(patch.RECORDING_CONTOUR)
+        tree.write(patch.RECORDING_CONTOUR, contour.replace("CameraVoiceLevel.current", "0.0"))
+        with self.assertRaises(patch.PatchError):
+            patch.verify(tree, c)
+
     def test_mention_all_check(self):
         for rel, old, new in (
             (patch.BANNED_RIGHTS_API, "        effectiveFlags.insert(.mentionAllKnown)\n", ""),

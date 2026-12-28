@@ -13878,32 +13878,238 @@ UPSTREAM_PATHS += (MULTIPART_UPLOAD,)
 # --- round videos longer than a minute --------------------------------------------
 # Owner, 2026-12-26 (task 169): a round video is not cut at 60 seconds. It is
 # recorded up to 100 minutes, as a voice message of Telegram Desktop
-# (history_view_voice_record_bar.cpp, kAudioVoiceMaxLength); the ring fills
-# once a minute, and recording goes on after a pause at any length.
+# (history_view_voice_record_bar.cpp, kAudioVoiceMaxLength), and goes on after
+# a pause at any length.
 VIDEO_MESSAGE_CAMERA = ("submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/"
                         "VideoMessageCameraScreen.swift")
+CAMERA_SOURCE = "submodules/Camera/Sources/Camera.swift"
+CAMERA_LEGACY_OUTPUT = "submodules/Camera/CameraLegacy/Sources/CameraOutput.swift"
+CAMERA_NEO = "submodules/Camera/CameraNeo/Sources/CameraNeo.swift"
 ROUND_VIDEO_LENGTH_EDITS = (
     (VIDEO_MESSAGE_CAMERA, "                            if duration > 59.5 {\n",
      "                            // pluma: no limit of a minute, the voice messages' of Desktop.\n"
      "                            if duration > 6000.0 {\n"),
     (VIDEO_MESSAGE_CAMERA, "                if component.totalDuration < 59.0 {\n",
      "                if component.totalDuration < 5999.0 {\n"),
+    # The living contour (owner, 2026-12-27, task 170) in place of the ring that
+    # counted a minute: two soft waves around the circle grow with the voice, a
+    # thin ring stays; on a pause the waves lie down. One formula in the five
+    # clients, in units of 1/166 of the circle's radius; the waves are lower
+    # here, where the circle leaves 12 points to the edge of the screen. Neither
+    # camera of upstream tells how loud the sound is (audioLevel), so the sound
+    # is measured where it arrives.
     (VIDEO_MESSAGE_CAMERA, "            self.progressView.value = CGFloat(self.cameraState.duration / 60.0)\n",
-     "            // pluma: once a minute.\n"
-     "            self.progressView.value = CGFloat(self.cameraState.duration.truncatingRemainder(dividingBy: 60.0) / 60.0)\n"),
+     "            // pluma: the living contour.\n"
+     "            self.progressView.isRecording = self.cameraState.recording != .none\n"),
+    (VIDEO_MESSAGE_CAMERA, "            self.progressView = RecordingProgressView(frame: .zero)\n",
+     "            self.progressView = RecordingProgressView(frame: .zero)\n"
+     "            self.progressView.isDark = self.presentationData.theme.overallDarkAppearance // pluma\n"),
+    (VIDEO_MESSAGE_CAMERA, "            self.previewContainerContentView.addSubview(self.progressView)\n",
+     "            // pluma: under the circle, which clips what is in it.\n"
+     "            self.previewContainerView.insertSubview(self.progressView, belowSubview: self.previewContainerContentView)\n"),
+    (VIDEO_MESSAGE_CAMERA, "insertSubview(snapshotView, belowSubview: self.progressView)",
+     "insertSubview(snapshotView, belowSubview: self.previewBlurView) // pluma"),
+    (CAMERA_SOURCE, "public enum Camera {\n    public typealias Preset = AVCaptureSession.Preset\n",
+     """// pluma: how loud the microphone of the camera hears now: 0 at -45 dB and
+// below, 1 at -12 dB and above.
+public enum CameraVoiceLevel {
+    private static let value = Atomic<Float>(value: 0.0)
+
+    public static var current: Float {
+        return self.value.with { $0 }
+    }
+
+    public static func measure(_ sampleBuffer: CMSampleBuffer) {
+        guard let format = CMSampleBufferGetFormatDescription(sampleBuffer), let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee, let block = CMSampleBufferGetDataBuffer(sampleBuffer) else {
+            return
+        }
+        let length = CMBlockBufferGetDataLength(block)
+        guard length > 0 else {
+            return
+        }
+        var data = Data(count: length)
+        let status = data.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
+        guard status == kCMBlockBufferNoErr else {
+            return
+        }
+        var sum: Double = 0.0
+        var count = 0
+        data.withUnsafeBytes { bytes in
+            if description.mFormatFlags & kAudioFormatFlagIsFloat != 0 && description.mBitsPerChannel == 32 {
+                for sample in bytes.bindMemory(to: Float32.self) {
+                    sum += Double(sample) * Double(sample)
+                    count += 1
+                }
+            } else if description.mBitsPerChannel == 16 {
+                for sample in bytes.bindMemory(to: Int16.self) {
+                    let normalized = Double(sample) / 32768.0
+                    sum += normalized * normalized
+                    count += 1
+                }
+            }
+        }
+        guard count > 0 else {
+            return
+        }
+        let decibels = 10.0 * log10(max(1e-10, sum / Double(count)))
+        let _ = self.value.swap(Float(max(0.0, min(1.0, (decibels + 45.0) / 33.0))))
+    }
+}
+
+public enum Camera {
+    public typealias Preset = AVCaptureSession.Preset
+"""),
+    (CAMERA_LEGACY_OUTPUT, "            self.processAudioBuffer?(sampleBuffer)\n",
+     "            CameraVoiceLevel.measure(sampleBuffer) // pluma\n"
+     "            self.processAudioBuffer?(sampleBuffer)\n"),
+    (CAMERA_NEO, "            self.recorder?.appendAudioSampleBuffer(sampleBuffer)\n            return\n",
+     "            CameraVoiceLevel.measure(sampleBuffer) // pluma\n"
+     "            self.recorder?.appendAudioSampleBuffer(sampleBuffer)\n            return\n"),
 )
-UPSTREAM_PATHS += (VIDEO_MESSAGE_CAMERA,)
+RECORDING_CONTOUR = "submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/RecordingProgressView.swift"
+RECORDING_CONTOUR_UPSTREAM = "9269ecabbe4840d4e5e54a2892ba70527c47a033a7f0c1e2c46c4ca26c3a9725"
+RECORDING_CONTOUR_SOURCE = """import Foundation
+import UIKit
+import Display
+import Camera
+
+// pluma: the living contour around the round video being recorded, under the
+// circle: two soft waves grow with the voice, a thin ring stays; on a pause the
+// waves lie down.
+final class RecordingProgressView: UIView {
+    private let bigWave = SimpleShapeLayer()
+    private let smallWave = SimpleShapeLayer()
+    private let ring = SimpleShapeLayer()
+    private var animator: ConstantDisplayLinkAnimator?
+
+    private var level: CGFloat = 0.0
+    private var live: CGFloat = 0.0
+    private var time: CGFloat = 0.0
+    private var lastTimestamp: Double?
+
+    var isRecording: Bool = false {
+        didSet {
+            if self.isRecording != oldValue {
+                self.lastTimestamp = nil
+                self.animator?.isPaused = false
+            }
+        }
+    }
+
+    var isDark: Bool = false {
+        didSet {
+            self.updateColors()
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        self.isUserInteractionEnabled = false
+
+        self.ring.fillColor = UIColor.clear.cgColor
+        self.updateColors()
+        self.ring.opacity = 0.45
+        self.layer.addSublayer(self.bigWave)
+        self.layer.addSublayer(self.smallWave)
+        self.layer.addSublayer(self.ring)
+
+        self.animator = ConstantDisplayLinkAnimator(update: { [weak self] in
+            self?.tick()
+        })
+    }
+
+    required public init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        self.updateShapes()
+    }
+
+    private func updateColors() {
+        let waves = UIColor(rgb: self.isDark ? 0x9dbb9f : 0x5b7a5e)
+        self.bigWave.fillColor = waves.withAlphaComponent(0.3).cgColor
+        self.smallWave.fillColor = waves.withAlphaComponent(0.45).cgColor
+        self.ring.strokeColor = UIColor(rgb: self.isDark ? 0xb2ceb4 : 0x6f8f72).cgColor
+    }
+
+    private func tick() {
+        let timestamp = CACurrentMediaTime()
+        let dt = CGFloat(min(0.05, timestamp - (self.lastTimestamp ?? timestamp)))
+        self.lastTimestamp = timestamp
+
+        let target: CGFloat = self.isRecording ? CGFloat(CameraVoiceLevel.current) : 0.0
+        self.level += (target - self.level) * min(1.0, dt * (target > self.level ? 14.0 : 5.0))
+        self.live += ((self.isRecording ? 1.0 : 0.0) - self.live) * min(1.0, dt * 6.0)
+        self.time += dt * self.live
+        if !self.isRecording && self.live < 0.01 {
+            self.live = 0.0
+            self.animator?.isPaused = true
+        }
+        self.updateShapes()
+    }
+
+    private func updateShapes() {
+        guard self.bounds.width > 0.0 else {
+            return
+        }
+        let unit = self.bounds.width / 332.0
+        let radius = self.bounds.width / 2.0 + unit
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if UIAccessibility.isReduceMotionEnabled || self.live == 0.0 {
+            self.bigWave.path = nil
+            self.smallWave.path = nil
+        } else {
+            self.bigWave.path = self.wave(radius: radius, amplitude: (2.5 + 5.0 * sqrt(self.level)) * self.live * unit, phase: self.time * 1.1)
+            self.smallWave.path = self.wave(radius: radius, amplitude: (1.6 + 2.9 * sqrt(self.level)) * self.live * unit, phase: 2.0 - self.time * 1.5)
+        }
+        self.ring.lineWidth = 3.0 * unit
+        self.ring.path = CGPath(ellipseIn: self.bounds.insetBy(dx: -unit, dy: -unit), transform: nil)
+        self.ring.opacity = Float(0.45 + 0.55 * self.live)
+        CATransaction.commit()
+    }
+
+    private func wave(radius: CGFloat, amplitude: CGFloat, phase: CGFloat) -> CGPath {
+        let points = 120
+        let center = CGPoint(x: self.bounds.midX, y: self.bounds.midY)
+        let path = CGMutablePath()
+        for i in 0 ..< points {
+            let angle = CGFloat(i) / CGFloat(points) * CGFloat.pi * 2.0
+            var wave = sin(angle * 3.0 + phase)
+            wave += 0.7 * sin(angle * 5.0 - phase * 1.3)
+            wave += 0.5 * sin(angle * 2.0 + phase * 0.7)
+            let r = radius + amplitude * (1.0 + wave * 0.42)
+            let point = CGPoint(x: center.x + cos(angle) * r, y: center.y + sin(angle) * r)
+            if i == 0 {
+                path.move(to: point)
+            } else {
+                path.addLine(to: point)
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+"""
+UPSTREAM_PATHS += (VIDEO_MESSAGE_CAMERA, CAMERA_SOURCE, CAMERA_LEGACY_OUTPUT, CAMERA_NEO, RECORDING_CONTOUR)
 
 
 def patch_round_video_length(tree):
+    tree.replace_file(RECORDING_CONTOUR, RECORDING_CONTOUR_UPSTREAM, RECORDING_CONTOUR_SOURCE.encode())
     for rel, old, new in ROUND_VIDEO_LENGTH_EDITS:
         tree.replace(rel, old, new)
 
 
 def verify_round_video_length(tree):
+    if tree.read(RECORDING_CONTOUR) != RECORDING_CONTOUR_SOURCE:
+        raise PatchError(f"{RECORDING_CONTOUR}: not the living contour")
     for rel, old, new in ROUND_VIDEO_LENGTH_EDITS:
         text = tree.read(rel)
-        if text.count(new) != 1 or old in text:
+        if text.count(new) != 1 or old in text.replace(new, ""):
             raise PatchError(f"{rel}: a round video still ends at a minute ({old.strip()!r})")
 
 
